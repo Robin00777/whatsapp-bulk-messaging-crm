@@ -1,0 +1,11 @@
+# Automatic HTTPS (Let's Encrypt). Point your domain's A record at the server first.
+{$DOMAIN} {
+	encode gzip
+	# Meta webhooks + API go straight to FastAPI
+	handle /api/* {
+		reverse_proxy backend:8000
+	}
+	handle {
+		reverse_proxy frontend:3000
+	}
+}
