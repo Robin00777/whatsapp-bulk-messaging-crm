@@ -1,3 +1,4 @@
+import os
 from functools import lru_cache
 
 from pydantic import field_validator
@@ -28,6 +29,9 @@ class Settings(BaseSettings):
     worker_poll_seconds: float = 1.0
     worker_batch_size: int = 50
     max_send_attempts: int = 5
+    # Serverless (Vercel): a cron calls /api/cron/send; it sends for this many seconds per call
+    cron_secret: str = ""
+    cron_run_seconds: int = 45
 
     # Uploads
     max_upload_mb: int = 20
@@ -44,6 +48,10 @@ class Settings(BaseSettings):
             if v.startswith(prefix):
                 return "postgresql+psycopg://" + v[len(prefix):]
         return v
+
+    @property
+    def is_serverless(self) -> bool:
+        return bool(os.environ.get("VERCEL"))
 
     @property
     def is_sqlite(self) -> bool:

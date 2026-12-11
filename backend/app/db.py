@@ -1,6 +1,7 @@
 from collections.abc import Iterator
 
 from sqlalchemy import create_engine, event
+from sqlalchemy.pool import NullPool
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import get_settings
@@ -22,7 +23,12 @@ def make_engine(url: str):
             cur.close()
 
         return engine
-    return create_engine(url, pool_pre_ping=True, pool_size=10, max_overflow=20)
+    # prepare_threshold=None: required by PgBouncer/Supabase transaction pooler (port 6543)
+    args = {"connect_args": {"prepare_threshold": None}}
+    if get_settings().is_serverless:
+        # each serverless invocation is short-lived: don't keep idle connections around
+        return create_engine(url, poolclass=NullPool, **args)
+    return create_engine(url, pool_pre_ping=True, pool_size=10, max_overflow=20, **args)
 
 
 engine = make_engine(get_settings().database_url)

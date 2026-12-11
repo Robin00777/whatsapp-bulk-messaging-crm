@@ -9,7 +9,7 @@ from sqlalchemy import select
 from app.config import get_settings
 from app.db import SessionLocal
 from app.models import User
-from app.routers import admin, auth, campaigns, contacts, dashboard, inbox, team, webhook, whatsapp
+from app.routers import admin, auth, campaigns, contacts, cron, dashboard, inbox, team, webhook, whatsapp
 from app.security import hash_password
 from app.services.sender import worker_loop
 
@@ -39,7 +39,7 @@ async def lifespan(_: FastAPI):
         raise RuntimeError("Set SECRET_KEY and ENCRYPTION_KEY before running in production")
     ensure_super_admin()
     stop = threading.Event()
-    if s.run_worker_in_api:
+    if s.run_worker_in_api and not s.is_serverless:
         threading.Thread(target=worker_loop, args=(SessionLocal, stop), daemon=True, name="send-worker").start()
     yield
     stop.set()
@@ -49,7 +49,7 @@ app = FastAPI(title="WhatsApp SaaS API", version="1.0.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in get_settings().cors_origins.split(",") if o.strip()],
                    allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
-for r in (auth, admin, contacts, whatsapp, campaigns, inbox, dashboard, team, webhook):
+for r in (auth, admin, contacts, whatsapp, campaigns, inbox, dashboard, team, webhook, cron):
     app.include_router(r.router)
 
 
