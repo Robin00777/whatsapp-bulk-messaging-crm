@@ -90,16 +90,18 @@ Any Ubuntu VPS with 2 GB+ RAM (Hostinger, DigitalOcean, AWS Lightsail, etc.).
 # on the server
 curl -fsSL https://get.docker.com | sh
 git clone <your repo> wasaas && cd wasaas
-cp .env.example .env                 # DOMAIN, POSTGRES_PASSWORD
-cp backend/.env.example backend/.env # SECRET_KEY, ENCRYPTION_KEY, META_*, SUPERADMIN_*, CORS_ORIGINS=https://DOMAIN
+cp .env.example .env                 # DOMAIN
+cp backend/.env.example backend/.env # DATABASE_URL (Supabase pooler URL), SECRET_KEY, ENCRYPTION_KEY,
+                                     # META_*, SUPERADMIN_*, CORS_ORIGINS=https://DOMAIN
 docker compose up -d --build
 docker compose logs -f backend
 ```
 - Point your domain's DNS **A record** to the server IP **before** starting. Caddy then gets an HTTPS certificate automatically.
 - Migrations run automatically when the backend container starts.
-- Services: `db` (Postgres), `backend` (API), `worker` (sends messages), `frontend` (Next.js), `caddy` (HTTPS).
+- Services: `backend` (API), `worker` (sends messages), `frontend` (Next.js), `caddy` (HTTPS). The database is
+  `DATABASE_URL` (e.g. Supabase). To host Postgres on the same server instead: `docker compose --profile localdb up -d`.
 - Run **one** `worker` container. Rate limits are tracked per worker process.
-- **Backups**: `docker compose exec db pg_dump -U wasaas wasaas > backup.sql` (schedule this with cron).
+- **Backups**: Supabase backs up automatically (check your plan). With `localdb`: `docker compose exec db pg_dump -U wasaas wasaas > backup.sql`.
 - **Never change `ENCRYPTION_KEY`** after businesses connect. Their stored tokens would no longer decrypt.
 
 Update: `git pull && docker compose up -d --build`.

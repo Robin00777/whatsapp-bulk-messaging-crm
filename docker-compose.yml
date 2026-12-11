@@ -1,33 +1,18 @@
+# Database: by default uses DATABASE_URL from backend/.env (e.g. Supabase).
+# To run Postgres on this server instead:  docker compose --profile localdb up -d
+#   and set in backend/.env:  DATABASE_URL=postgresql://wasaas:<POSTGRES_PASSWORD>@db:5432/wasaas
 services:
-  db:
-    image: postgres:16-alpine
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: wasaas
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
-      POSTGRES_DB: wasaas
-    volumes: [pgdata:/var/lib/postgresql/data]
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U wasaas"]
-      interval: 5s
-      retries: 10
-
   backend:
     build: ./backend
     restart: unless-stopped
     env_file: ./backend/.env
     environment:
-      DATABASE_URL: postgresql+psycopg://wasaas:${POSTGRES_PASSWORD}@db:5432/wasaas
       RUN_WORKER_IN_API: "false"
-    depends_on:
-      db: { condition: service_healthy }
 
   worker:
     build: ./backend
     restart: unless-stopped
     env_file: ./backend/.env
-    environment:
-      DATABASE_URL: postgresql+psycopg://wasaas:${POSTGRES_PASSWORD}@db:5432/wasaas
     command: ["python", "-m", "app.worker"]
     depends_on: [backend]
 
@@ -49,6 +34,16 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
     depends_on: [frontend, backend]
+
+  db:
+    profiles: ["localdb"]
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: wasaas
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+      POSTGRES_DB: wasaas
+    volumes: [pgdata:/var/lib/postgresql/data]
 
 volumes:
   pgdata:
