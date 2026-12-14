@@ -5,7 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.deps import TenantCtx, audit, owner_ctx, tenant_ctx
+from app.deps import TenantCtx, audit, owner_ctx, require_feature, tenant_ctx
 from app.models import AutoReply, User
 from app.security import hash_password
 
@@ -29,12 +29,12 @@ def member_out(u: User) -> dict:
             "last_login_at": u.last_login_at, "created_at": u.created_at}
 
 
-@router.get("/team")
+@router.get("/team", dependencies=[Depends(require_feature("team"))])
 def list_members(ctx: TenantCtx = Depends(tenant_ctx), db: Session = Depends(get_db)):
     return [member_out(u) for u in db.scalars(select(User).where(User.tenant_id == ctx.id).order_by(User.id))]
 
 
-@router.post("/team", status_code=201)
+@router.post("/team", dependencies=[Depends(require_feature("team"))], status_code=201)
 def add_member(data: MemberIn, ctx: TenantCtx = Depends(owner_ctx), db: Session = Depends(get_db)):
     if db.scalar(select(User).where(func.lower(User.email) == data.email.lower())):
         raise HTTPException(409, "A user with this email already exists")
@@ -46,7 +46,7 @@ def add_member(data: MemberIn, ctx: TenantCtx = Depends(owner_ctx), db: Session 
     return member_out(u)
 
 
-@router.patch("/team/{user_id}")
+@router.patch("/team/{user_id}", dependencies=[Depends(require_feature("team"))])
 def update_member(user_id: int, data: MemberPatch, ctx: TenantCtx = Depends(owner_ctx), db: Session = Depends(get_db)):
     u = db.scalar(select(User).where(User.id == user_id, User.tenant_id == ctx.id))
     if not u:
@@ -72,12 +72,12 @@ def ar_out(r: AutoReply) -> dict:
     return {"id": r.id, "keyword": r.keyword, "reply_text": r.reply_text, "is_active": r.is_active}
 
 
-@router.get("/auto-replies")
+@router.get("/auto-replies", dependencies=[Depends(require_feature("automation"))])
 def list_auto_replies(ctx: TenantCtx = Depends(tenant_ctx), db: Session = Depends(get_db)):
     return [ar_out(r) for r in db.scalars(select(AutoReply).where(AutoReply.tenant_id == ctx.id).order_by(AutoReply.id))]
 
 
-@router.post("/auto-replies", status_code=201)
+@router.post("/auto-replies", dependencies=[Depends(require_feature("automation"))], status_code=201)
 def add_auto_reply(data: AutoReplyIn, ctx: TenantCtx = Depends(tenant_ctx), db: Session = Depends(get_db)):
     r = AutoReply(tenant_id=ctx.id, keyword=data.keyword.strip().lower(), reply_text=data.reply_text,
                   is_active=data.is_active)
@@ -86,7 +86,7 @@ def add_auto_reply(data: AutoReplyIn, ctx: TenantCtx = Depends(tenant_ctx), db: 
     return ar_out(r)
 
 
-@router.delete("/auto-replies/{rule_id}")
+@router.delete("/auto-replies/{rule_id}", dependencies=[Depends(require_feature("automation"))])
 def delete_auto_reply(rule_id: int, ctx: TenantCtx = Depends(tenant_ctx), db: Session = Depends(get_db)):
     r = db.scalar(select(AutoReply).where(AutoReply.id == rule_id, AutoReply.tenant_id == ctx.id))
     if not r:

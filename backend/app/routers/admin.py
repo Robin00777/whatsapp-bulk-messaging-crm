@@ -6,8 +6,9 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.deps import audit, require_super_admin
-from app.models import AuditLog, Campaign, Contact, Message, Tenant, User, WhatsAppAccount
+from app.models import AuditLog, Campaign, Contact, Message, Tenant, TenantFeatures, User, Wallet, WhatsAppAccount, utcnow
 from app.security import hash_password
+from app.services.features import FEATURES, resolve
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -60,6 +61,8 @@ def list_tenants(db: Session = Depends(get_db), _=Depends(require_super_admin)):
     owners = {}
     for u in db.scalars(select(User).where(User.role == "owner")).all():
         owners.setdefault(u.tenant_id, u)
+    feats = {f.tenant_id: f.overrides for f in db.scalars(select(TenantFeatures))}
+    wallets = {w.tenant_id: w for w in db.scalars(select(Wallet).where(Wallet.enabled.is_(True)))}
     out = []
     for t in tenants:
         a, o = accs.get(t.id), owners.get(t.id)
@@ -70,6 +73,8 @@ def list_tenants(db: Session = Depends(get_db), _=Depends(require_super_admin)):
             "whatsapp": {"display_phone_number": a.display_phone_number, "verified_name": a.verified_name,
                          "quality_rating": a.quality_rating, "messaging_limit_tier": a.messaging_limit_tier}
             if a else None,
+            "balance": wallets[t.id].balance_m / 1000 if t.id in wallets else None,
+            "features": resolve(feats.get(t.id)),
             "contacts": contacts.get(t.id, 0), "messages_sent": msgs.get(t.id, 0),
         })
     return out
@@ -105,6 +110,33 @@ def update_tenant(tenant_id: int, data: TenantUpdate, db: Session = Depends(get_
     audit(db, "tenant.update", admin, t.id, **changes)
     db.commit()
     return {"ok": True}
+
+
+@router.get("/features")
+def feature_catalog(_=Depends(require_super_admin)):
+    return [{"key": k, "label": label, "default": default} for k, (label, default) in FEATURES.items()]
+
+
+@router.put("/tenants/{tenant_id}/features")
+def set_features(tenant_id: int, data: dict[str, bool], db: Session = Depends(get_db),
+                 admin: User = Depends(require_super_admin)):
+    if not db.get(Tenant, tenant_id):
+        raise HTTPException(404, "Business not found")
+    unknown = set(data) - set(FEATURES)
+    if unknown:
+        raise HTTPException(422, f"Unknown feature: {', '.join(sorted(unknown))}")
+    row = db.get(TenantFeatures, tenant_id) or TenantFeatures(tenant_id=tenant_id, overrides={})
+    row.overrides = {**(row.overrides or {}), **data}
+    row.updated_at = utcnow()
+    db.add(row)
+    features = resolve(row.overrides)
+    if not features["campaigns"]:
+        for c in db.scalars(select(Campaign).where(Campaign.tenant_id == tenant_id,
+                                                   Campaign.status.in_(("running", "scheduled")))):
+            c.status = "paused"
+    audit(db, "tenant.features", admin, tenant_id, **data)
+    db.commit()
+    return features
 
 
 @router.post("/tenants/{tenant_id}/reset-owner-password")

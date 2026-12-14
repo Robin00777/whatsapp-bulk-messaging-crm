@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.db import get_db
-from app.deps import TenantCtx, audit, owner_ctx, tenant_ctx
+from app.deps import TenantCtx, audit, owner_ctx, require_feature, tenant_ctx
 from app.models import Contact, ImportJob, Message, utcnow
 from app.services.importer import (
     ImportFileError, guess_mapping, import_contacts, parse_tags, read_table, tags_from_db, tags_to_db,
@@ -69,7 +69,7 @@ class ContactPatch(BaseModel):
 
 
 class BulkAction(BaseModel):
-    ids: list[int] = Field(min_length=1, max_length=50_000)
+    ids: list[int] = Field(min_length=1, max_length=200_000)
     action: str = Field(pattern="^(delete|add_tag|remove_tag|opt_out|opt_in)$")
     tag: str = ""
 
@@ -203,7 +203,7 @@ def bulk_action(data: BulkAction, ctx: TenantCtx = Depends(tenant_ctx), db: Sess
     return {"affected": affected}
 
 
-@router.get("/export/csv")
+@router.get("/export/csv", dependencies=[Depends(require_feature("export"))])
 def export_contacts(search: str = "", tag: str = "", status: str = "", ctx: TenantCtx = Depends(owner_ctx),
                     db: Session = Depends(get_db)):
     rows = db.scalars(filtered_contacts(ctx.id, search, tag, status).order_by(Contact.id)).all()
@@ -230,7 +230,7 @@ async def _read_upload(file: UploadFile) -> bytes:
     return content
 
 
-@router.post("/import/preview")
+@router.post("/import/preview", dependencies=[Depends(require_feature("import"))])
 async def import_preview(file: UploadFile = File(...), ctx: TenantCtx = Depends(tenant_ctx)):
     try:
         headers, rows = read_table(file.filename or "", await _read_upload(file))
@@ -244,7 +244,7 @@ async def import_preview(file: UploadFile = File(...), ctx: TenantCtx = Depends(
                               for r in sample]}
 
 
-@router.post("/import")
+@router.post("/import", dependencies=[Depends(require_feature("import"))])
 async def import_file(file: UploadFile = File(...), mapping: str = Form(...), tags: str = Form(""),
                       mark_opted_in: bool = Form(False), consent_source: str = Form(""),
                       update_existing: bool = Form(True), ctx: TenantCtx = Depends(tenant_ctx),
@@ -270,7 +270,7 @@ async def import_file(file: UploadFile = File(...), mapping: str = Form(...), ta
     return {"id": job.id, **stats}
 
 
-@router.get("/import/history")
+@router.get("/import/history", dependencies=[Depends(require_feature("import"))])
 def import_history(ctx: TenantCtx = Depends(tenant_ctx), db: Session = Depends(get_db)):
     jobs = db.scalars(select(ImportJob).where(ImportJob.tenant_id == ctx.id).order_by(ImportJob.id.desc()).limit(100))
     return [{"id": j.id, "filename": j.filename, "total_rows": j.total_rows, "imported": j.imported,

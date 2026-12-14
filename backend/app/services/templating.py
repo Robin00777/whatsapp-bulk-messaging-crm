@@ -93,9 +93,12 @@ def build_components(template: Template, mapping: dict, contact: Contact,
         fmt = header.get("format", "TEXT").upper()
         if fmt in MEDIA_FORMATS:
             if not header_media_url:
-                raise TemplateError(f"This template needs a header {fmt.lower()} URL")
+                raise TemplateError(f"This template needs a header {fmt.lower()}")
             key = fmt.lower()
-            media: dict = {"link": header_media_url}
+            stored = header_media_url.startswith("media:")  # our own upload, see services/media.py
+            if stored and key != "image":
+                raise TemplateError(f"This template needs a {key} link, not an image")
+            media: dict = {"id" if stored else "link": header_media_url}
             if key == "document":
                 media["filename"] = header_media_url.rsplit("/", 1)[-1][:100] or "document.pdf"
             components.append({"type": "header", "parameters": [{"type": key, key: media}]})

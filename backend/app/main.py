@@ -9,7 +9,7 @@ from sqlalchemy import select
 from app.config import get_settings
 from app.db import SessionLocal
 from app.models import User
-from app.routers import admin, auth, campaigns, contacts, cron, dashboard, inbox, team, webhook, whatsapp
+from app.routers import admin, auth, billing, campaigns, chatbot, contacts, cron, dashboard, inbox, media, team, wallet, webhook, whatsapp
 from app.security import hash_password
 from app.services.sender import worker_loop
 
@@ -49,7 +49,8 @@ app = FastAPI(title="WhatsApp SaaS API", version="1.0.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in get_settings().cors_origins.split(",") if o.strip()],
                    allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
-for r in (auth, admin, contacts, whatsapp, campaigns, inbox, dashboard, team, webhook, cron):
+for r in (auth, admin, contacts, whatsapp, campaigns, inbox, dashboard, team, webhook, cron, billing,
+          chatbot, media, wallet):
     app.include_router(r.router)
 
 

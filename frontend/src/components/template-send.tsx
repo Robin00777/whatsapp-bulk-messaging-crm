@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { api, errMsg } from "@/lib/api";
 import { useApi } from "@/lib/hooks";
 import type { Message, Template } from "@/lib/types";
+import { mediaUrl } from "@/lib/format";
+import { ImageUpload } from "./image-upload";
 import { useToast } from "./toast";
 import { Badge, Button, EmptyState, ErrorBox, Field, Input, LoadingBlock, Modal, cx } from "./ui";
 import { TemplateBubble } from "./wa";
@@ -73,7 +75,7 @@ export function TemplateSendModal({ open, onClose, contactId, contactName, onSen
           <ul className="grid gap-2 sm:grid-cols-2">
             {templates.map((t) => (
               <li key={t.id}>
-                <button onClick={() => setPicked(t)} className="w-full rounded-lg border border-line p-3 text-left transition-colors hover:border-brand hover:bg-brand-50/40">
+                <button onClick={() => { setPicked(t); setMedia(t.header_ref || ""); }} className="w-full rounded-lg border border-line p-3 text-left transition-colors hover:border-brand hover:bg-brand-50/40">
                   <p className="truncate font-mono text-[13px] font-medium">{t.name}</p>
                   <div className="mt-1.5 flex gap-1.5">
                     <Badge>{t.language}</Badge>
@@ -93,8 +95,10 @@ export function TemplateSendModal({ open, onClose, contactId, contactName, onSen
         <div className="grid gap-6 md:grid-cols-[1fr_300px]">
           <div className="space-y-4">
             {picked.header_media && (
-              <Field label={`Header ${picked.header_media.toLowerCase()} link`} required hint="A public https link to the file.">
-                {(id) => <Input id={id} value={media} onChange={(e) => setMedia(e.target.value)} placeholder="https://…" />}
+              <Field label={picked.header_media === "IMAGE" ? "Header image" : `Header ${picked.header_media.toLowerCase()} link`} required hint={picked.header_media === "IMAGE" ? undefined : "A public https link to the file."}>
+                {(id) => picked.header_media === "IMAGE"
+                  ? <ImageUpload value={media ? { ref: media, url: mediaUrl(media) } : null} onChange={(v) => setMedia(v?.ref || "")} />
+                  : <Input id={id} value={media} onChange={(e) => setMedia(e.target.value)} placeholder="https://…" />}
               </Field>
             )}
             {picked.variables.length === 0 && !picked.header_media && <p className="text-sm text-muted">This template has no variables. Just press send.</p>}
@@ -107,7 +111,7 @@ export function TemplateSendModal({ open, onClose, contactId, contactName, onSen
             {err && <ErrorBox message={err} />}
           </div>
           <div className={cx("chat-wall rounded-lg p-4")}>
-            <TemplateBubble components={picked.components} values={values} />
+            <TemplateBubble components={picked.components} values={values} image={mediaUrl(media)} />
           </div>
         </div>
       )}

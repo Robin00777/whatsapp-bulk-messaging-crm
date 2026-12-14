@@ -3,13 +3,15 @@ import { ArrowLeft, ArrowRight, CalendarClock, Check, CircleAlert, FileText, Sen
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import { ImageUpload } from "@/components/image-upload";
+import { useFeature } from "@/components/session";
 import { useToast } from "@/components/toast";
 import { Badge, Button, Card, EmptyState, ErrorBox, Field, Input, LinkButton, LoadingBlock, Notice, PageHeader, Select, Skeleton, cx } from "@/components/ui";
 import { ChatFrame, TemplateBubble, WaText } from "@/components/wa";
 import { api, errMsg } from "@/lib/api";
-import { num, phone, plural } from "@/lib/format";
+import { mediaUrl, money, num, phone, plural } from "@/lib/format";
 import { useApi } from "@/lib/hooks";
-import type { Audience, AudienceStats, Campaign, Template, VarSpec, WaAccount } from "@/lib/types";
+import type { Audience, AudienceStats, Billing, Campaign, Template, VarSpec, WaAccount } from "@/lib/types";
 
 const STEPS = ["Name", "Audience", "Template", "Variables", "Preview", "Send"];
 type Sample = { contact: { name: string; phone: string }; text: string; error: string | null };
@@ -22,6 +24,8 @@ export default function NewCampaignPage() {
   const [mode, setMode] = useState<Audience["mode"]>("all");
   const [tag, setTag] = useState("");
   const [ids, setIds] = useState<number[]>([]);
+  // everyone matching a Contacts-page filter; the list itself stays on the server
+  const [filter, setFilter] = useState<{ search: string; tag: string; status: string; count: number } | null>(null);
   const [template, setTemplate] = useState<Template | null>(null);
   const [mapping, setMapping] = useState<Record<string, VarSpec>>({});
   const [media, setMedia] = useState("");
@@ -46,9 +50,17 @@ export default function NewCampaignPage() {
         }
       } catch {}
     }
+    const f = sessionStorage.getItem("campaign_filter");
+    if (f && new URLSearchParams(window.location.search).get("from") === "filter") {
+      try {
+        setFilter(JSON.parse(f));
+        setMode("ids");
+      } catch {}
+    }
   }, []);
 
-  const audience: Audience = useMemo(() => (mode === "ids" ? { mode, contact_ids: ids } : mode === "filter" ? { mode, tag } : { mode: "all" }), [mode, ids, tag]);
+  const audience: Audience = useMemo(() => (mode === "ids" ? (filter ? { mode: "filter", search: filter.search, tag: filter.tag, status: filter.status } : { mode, contact_ids: ids }) : mode === "filter" ? { mode, tag } : { mode: "all" }), [mode, ids, tag, filter]);
+  const picked = filter ? filter.count : ids.length;
 
   function pickTemplate(t: Template) {
     setTemplate(t);
@@ -57,13 +69,13 @@ export default function NewCampaignPage() {
       m[v.key] = i === 0 && v.key.startsWith("body.") ? { type: "field", value: "name", fallback: "Customer" } : { type: "text", value: "", fallback: "" };
     });
     setMapping(m);
-    setMedia("");
+    setMedia(t.header_ref || "");
   }
 
   const varsOk = !!template && template.variables.every((v) => {
     const s = mapping[v.key];
     return s && (s.type === "field" ? !!s.value : !!s.value.trim());
-  }) && (!template.header_media || /^https?:\/\//.test(media.trim()));
+  }) && (!template.header_media || /^(https?:\/\/|media:)/.test(media.trim()));
 
   const canNext = [name.trim().length > 0, mode !== "filter" || !!tag, !!template, varsOk, true, when === "now" || !!at][step];
 
@@ -132,12 +144,12 @@ export default function NewCampaignPage() {
                   {([
                     ["all", "All contacts", "Everyone in your list", <Users key="a" />],
                     ["filter", "By tag", "Customers with one tag", <Tag key="b" />],
-                    ["ids", "Selected contacts", ids.length ? `${plural(ids.length, "contact")} picked` : "Pick on the Contacts page", <Check key="c" />],
+                    ["ids", "Selected contacts", picked ? `${plural(picked, "contact")} picked` : "Pick on the Contacts page", <Check key="c" />],
                   ] as const).map(([m, t, d, icon]) => (
                     <button
                       key={m}
                       onClick={() => setMode(m)}
-                      disabled={m === "ids" && !ids.length}
+                      disabled={m === "ids" && !picked}
                       aria-pressed={mode === m}
                       className={cx("rounded-lg border p-4 text-left transition-all disabled:cursor-not-allowed disabled:opacity-50", mode === m ? "border-brand bg-brand-50/60 ring-2 ring-brand/20" : "border-line hover:border-line-strong hover:bg-canvas")}
                     >
@@ -157,7 +169,7 @@ export default function NewCampaignPage() {
                     )}
                   </Field>
                 )}
-                {mode === "ids" && !ids.length && <p className="text-sm text-muted">Go to <Link href="/contacts" className="font-semibold text-brand">Contacts</Link>, tick customers and press &quot;Send template to selected&quot;.</p>}
+                {mode === "ids" && !picked && <p className="text-sm text-muted">Go to <Link href="/contacts" className="font-semibold text-brand">Contacts</Link>, tick customers and press &quot;Send template to selected&quot;.</p>}
                 {(mode !== "filter" || tag) && <AudienceLine audience={audience} />}
               </div>
             )}
@@ -179,7 +191,7 @@ export default function NewCampaignPage() {
                           <span className="truncate font-mono text-[13px] font-medium">{t.name}</span>
                           <span className="flex shrink-0 gap-1"><Badge tone={t.category === "MARKETING" ? "amber" : "blue"}>{t.category.toLowerCase()}</Badge><Badge>{t.language}</Badge></span>
                         </div>
-                        <div className="chat-wall border-t border-line p-3"><TemplateBubble components={t.components} /></div>
+                        <div className="chat-wall border-t border-line p-3"><TemplateBubble components={t.components} image={t.header_image} /></div>
                       </button>
                     ))}
                   </div>
@@ -195,8 +207,10 @@ export default function NewCampaignPage() {
                     <p className="text-sm text-muted">Pick what goes in each {"{{ }}"} – a detail from the contact, or the same text for everyone.</p>
                   </div>
                   {template.header_media && (
-                    <Field label={`Header ${template.header_media.toLowerCase()} link`} required hint="A public https:// link. The same file goes to everyone.">
-                      {(id) => <Input id={id} value={media} onChange={(e) => setMedia(e.target.value)} placeholder="https://yourshop.in/diwali.jpg" />}
+                    <Field label={template.header_media === "IMAGE" ? "Header image" : `Header ${template.header_media.toLowerCase()} link`} required hint={template.header_media === "IMAGE" ? "The same image goes to everyone." : "A public https:// link. The same file goes to everyone."}>
+                      {(id) => template.header_media === "IMAGE"
+                        ? <ImageUpload value={media ? { ref: media, url: mediaUrl(media) } : null} onChange={(v) => setMedia(v?.ref || "")} />
+                        : <Input id={id} value={media} onChange={(e) => setMedia(e.target.value)} placeholder="https://yourshop.in/diwali.mp4" />}
                     </Field>
                   )}
                   {template.variables.length === 0 && !template.header_media && <Notice tone="green" icon={<Check />}>This template has no variables. You can go to the next step.</Notice>}
@@ -232,7 +246,7 @@ export default function NewCampaignPage() {
                 </div>
                 <div>
                   <p className="mb-2 text-[12px] font-bold tracking-wide text-muted uppercase">Template</p>
-                  <div className="chat-wall rounded-lg p-4"><TemplateBubble components={template.components} values={Object.fromEntries(Object.entries(mapping).map(([k, s]) => [k, s.type === "text" ? s.value : `‹${s.value.replace("custom:", "")}›`]).filter(([, x]) => x))} /></div>
+                  <div className="chat-wall rounded-lg p-4"><TemplateBubble components={template.components} image={mediaUrl(media)} values={Object.fromEntries(Object.entries(mapping).map(([k, s]) => [k, s.type === "text" ? s.value : `‹${s.value.replace("custom:", "")}›`]).filter(([, x]) => x))} /></div>
                 </div>
               </div>
             )}
@@ -245,13 +259,14 @@ export default function NewCampaignPage() {
                 <dl className="divide-y divide-line rounded-lg border border-line text-sm">
                   {[
                     ["Campaign", name],
-                    ["Audience", mode === "all" ? "All contacts" : mode === "filter" ? `Tag: ${tag}` : plural(ids.length, "selected contact")],
+                    ["Audience", mode === "all" ? "All contacts" : mode === "filter" ? `Tag: ${tag}` : plural(picked, "selected contact")],
                     ["Template", <span key="t" className="font-mono text-[13px]">{template.name}</span>],
                   ].map(([k, v]) => (
                     <div key={k as string} className="flex justify-between gap-4 px-4 py-2.5"><dt className="text-muted">{k}</dt><dd className="text-right font-semibold">{v}</dd></div>
                   ))}
                 </dl>
                 <AudienceLine audience={audience} templateId={template.id} />
+                <CostLine audience={audience} template={template} />
                 <fieldset className="space-y-2">
                   <legend className="mb-2 text-[13px] font-semibold text-ink-2">When?</legend>
                   {(["now", "later"] as const).map((w) => (
@@ -325,10 +340,44 @@ function AudienceLine({ audience, templateId }: { audience: Audience; templateId
       )}
       {over && (
         <Notice tone="amber" icon={<TriangleAlert />} title="More customers than today's limit">
-          Meta lets you message {num(s.remaining_today ?? 0)} more customers today. The rest will wait and send automatically when the limit resets.
+          Meta lets you message {num(s.remaining_today ?? 0)} more customers now. Start the campaign once: the rest wait and go out by themselves as the limit frees up
+          {s.daily_limit ? `, in about ${plural(Math.ceil((s.eligible - (s.remaining_today ?? 0)) / s.daily_limit), "more day")}` : ""}. <Link href="/settings#limit" className="font-semibold underline">How to raise the limit</Link>
         </Notice>
       )}
       {s.eligible === 0 && <Notice tone="red" icon={<CircleAlert />} title="Nobody will receive this">Check that your customers are opted in and not opted out.</Notice>}
+    </div>
+  );
+}
+
+function CostLine({ audience, template }: { audience: Audience; template: Template }) {
+  const allowed = useFeature("billing");
+  const { data: b } = useApi<Billing>(allowed ? "/api/billing" : null);
+  const [eligible, setEligible] = useState<number | null>(null);
+  const key = JSON.stringify([audience, template.id]);
+  useEffect(() => {
+    let live = true;
+    api<AudienceStats>("/api/campaigns/audience", { body: { audience, template_id: template.id } }).then((r) => live && setEligible(r.eligible)).catch(() => {});
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  if (!b || eligible === null || (b.mode === "meta" && !b.connected)) return null;
+  const prepaid = b.mode === "wallet";
+  const rate = b.rates[template.category.toUpperCase()];
+  if (!rate) return <p className="text-[12.5px] text-muted">The cost estimate appears after your first paid {template.category.toLowerCase()} messages. Meta charges your card for each delivered message.</p>;
+  const cost = eligible * rate;
+  const left = b.mode === "wallet" ? b.balance : b.budget.remaining;
+  const waits = b.mode === "wallet" || b.budget.stop_at_budget;
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between rounded-lg border border-line px-4 py-3 text-sm">
+        <span className="text-muted">Estimated cost<span className="block text-[12px]">{num(eligible)} × {money(rate, b.currency)}{prepaid ? " per message" : ", your recent average"}</span></span>
+        <b className="tnum text-lg">{!prepaid && "≈ "}{money(cost, b.currency)}</b>
+      </div>
+      {left !== null && cost > left && (
+        <Notice tone="amber" icon={<TriangleAlert />} title={prepaid ? "More than your balance" : "More than your budget left this month"}>
+          You have {money(left, b.currency)} left. {waits ? (prepaid ? "When it is used up, the rest wait until balance is added." : "When it is used up, the rest of the messages wait.") : "Sending will continue past your budget."}
+        </Notice>
+      )}
     </div>
   );
 }
@@ -358,7 +407,9 @@ function PreviewStep({ template, audience, mapping, media }: { template: Templat
                 <Notice tone="red" icon={<CircleAlert />} title="Will fail for this customer">{s.error}</Notice>
               ) : (
                 <div className="relative max-w-[95%] rounded-lg rounded-tl-none bg-bubble-in px-2.5 py-1.5 text-[13.5px] leading-[1.4] text-[#111b21] shadow-[0_1px_0.5px_rgba(11,20,26,.13)] bubble-tail-in">
-                  <p className="break-words whitespace-pre-wrap"><WaText text={s.text} /></p>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  {template.header_media === "IMAGE" && mediaUrl(media) && <img src={mediaUrl(media)} alt="" className="mb-1.5 max-h-48 w-full rounded-md object-cover" />}
+                  <p className="break-words whitespace-pre-wrap"><WaText text={s.text.replace(/^\[image\]\n?/, "")} /></p>
                 </div>
               )}
             </ChatFrame>

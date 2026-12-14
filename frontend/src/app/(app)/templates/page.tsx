@@ -1,6 +1,7 @@
 "use client";
 import { CircleAlert, FileText, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
+import { ImageUpload, type UploadedImage } from "@/components/image-upload";
 import { useToast } from "@/components/toast";
 import { Badge, Button, Card, EmptyState, ErrorBox, Field, Input, LinkButton, Modal, Notice, PageHeader, Select, Skeleton, Tabs, Textarea, cx } from "@/components/ui";
 import { TemplateBubble } from "@/components/wa";
@@ -116,7 +117,7 @@ export default function TemplatesPage() {
                 {t.variables.length > 0 && <span className="shrink-0 text-[11.5px] text-muted">{t.variables.length} variable{t.variables.length > 1 && "s"}</span>}
               </div>
               <div className="chat-wall border-t border-line px-4 py-4">
-                <TemplateBubble components={t.components} />
+                <TemplateBubble components={t.components} image={t.header_image} />
               </div>
               {t.status === "REJECTED" && (
                 <p className="border-t border-rose-200 bg-danger-50 px-4 py-2.5 text-[12.5px] text-danger">
@@ -139,7 +140,9 @@ function NewTemplate({ open, onClose, onDone }: { open: boolean; onClose: () => 
   const [name, setName] = useState("");
   const [category, setCategory] = useState<"MARKETING" | "UTILITY">("MARKETING");
   const [language, setLanguage] = useState("en");
+  const [headerType, setHeaderType] = useState<"none" | "text" | "image">("none");
   const [header, setHeader] = useState("");
+  const [image, setImage] = useState<UploadedImage | null>(null);
   const [body, setBody] = useState("Hi {{1}}, ");
   const [examples, setExamples] = useState<string[]>([]);
   const [footer, setFooter] = useState("");
@@ -149,7 +152,8 @@ function NewTemplate({ open, onClose, onDone }: { open: boolean; onClose: () => 
 
   const vars = useMemo(() => [...new Set([...body.matchAll(/\{\{\s*(\d+)\s*\}\}/g)].map((m) => m[1]))].sort((a, b) => +a - +b), [body]);
   const comps: TemplateComponent[] = [
-    ...(header ? [{ type: "HEADER", format: "TEXT", text: header }] : []),
+    ...(headerType === "text" && header ? [{ type: "HEADER", format: "TEXT", text: header }] : []),
+    ...(headerType === "image" ? [{ type: "HEADER", format: "IMAGE" }] : []),
     { type: "BODY", text: body },
     ...(footer ? [{ type: "FOOTER", text: footer }] : []),
     ...(buttons.length ? [{ type: "BUTTONS", buttons }] : []),
@@ -168,7 +172,7 @@ function NewTemplate({ open, onClose, onDone }: { open: boolean; onClose: () => 
     try {
       await api("/api/whatsapp/templates", {
         body: {
-          name, category, language, header_text: header.trim(), body_text: body.trim(), footer_text: footer.trim(),
+          name, category, language, header_text: headerType === "text" ? header.trim() : "", header_media: headerType === "image" ? image?.ref : "", body_text: body.trim(), footer_text: footer.trim(),
           body_examples: vars.map((_, i) => examples[i] || ""),
           buttons: buttons.map((b) => ({ type: b.type, text: b.text, url: b.type === "URL" ? b.url : "", phone_number: b.type === "PHONE_NUMBER" ? b.phone_number : "", example: b.example })),
         },
@@ -176,7 +180,7 @@ function NewTemplate({ open, onClose, onDone }: { open: boolean; onClose: () => 
       toast("Template sent to Meta for approval");
       onDone();
       onClose();
-      setName(""); setHeader(""); setBody("Hi {{1}}, "); setExamples([]); setFooter(""); setButtons([]);
+      setName(""); setHeader(""); setHeaderType("none"); setImage(null); setBody("Hi {{1}}, "); setExamples([]); setFooter(""); setButtons([]);
     } catch (e) {
       setErr(errMsg(e));
     } finally {
@@ -186,7 +190,7 @@ function NewTemplate({ open, onClose, onDone }: { open: boolean; onClose: () => 
 
   return (
     <Modal open={open} onClose={onClose} size="lg" title="New template" sub="Meta reviews every template. Approval usually takes a few minutes, sometimes up to 24 hours."
-      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" onClick={submit} loading={busy} disabled={!name || !body.trim() || vars.some((_, i) => !examples[i]?.trim())}>Submit for approval</Button></>}>
+      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" onClick={submit} loading={busy} disabled={!name || !body.trim() || (headerType === "image" && !image) || (headerType === "text" && !header.trim()) || vars.some((_, i) => !examples[i]?.trim())}>Submit for approval</Button></>}>
       <div className="grid gap-6 md:grid-cols-[1fr_280px]">
         <div className="space-y-4">
           <Field label="Template name" required hint="Small letters, numbers and _ only">
@@ -204,7 +208,12 @@ function NewTemplate({ open, onClose, onDone }: { open: boolean; onClose: () => 
               )}
             </Field>
           </div>
-          <Field label="Header (optional)" hint={`${header.length}/60`}>{(id) => <Input id={id} maxLength={60} value={header} onChange={(e) => setHeader(e.target.value)} placeholder="Diwali Sale is live!" />}</Field>
+          <div className="space-y-2">
+            <p className="text-[13px] font-semibold text-ink-2">Header</p>
+            <Tabs value={headerType} onChange={setHeaderType} items={[{ value: "none", label: "None" }, { value: "text", label: "Text" }, { value: "image", label: "Image" }]} />
+            {headerType === "text" && <Field label="Header text" hint={`${header.length}/60`}>{(id) => <Input id={id} maxLength={60} value={header} onChange={(e) => setHeader(e.target.value)} placeholder="Diwali Sale is live!" />}</Field>}
+            {headerType === "image" && <><ImageUpload value={image} onChange={setImage} /><p className="text-xs text-muted">Meta reviews this image. It is sent with every message, and you can pick another one for each campaign.</p></>}
+          </div>
           <Field label="Message" required hint={<>Use {"{{1}}"}, {"{{2}}"} for things that change per customer, like their name. *bold* and _italic_ work. {body.length}/1024</>}>
             {(id) => (
               <div>
@@ -252,7 +261,7 @@ function NewTemplate({ open, onClose, onDone }: { open: boolean; onClose: () => 
         </div>
         <div className="md:sticky md:top-0 md:self-start">
           <p className="mb-2 text-[12px] font-bold tracking-wide text-muted uppercase">Preview</p>
-          <div className="chat-wall rounded-lg p-4"><TemplateBubble components={comps} values={previewValues} /></div>
+          <div className="chat-wall rounded-lg p-4"><TemplateBubble components={comps} values={previewValues} image={image?.url} /></div>
         </div>
       </div>
     </Modal>

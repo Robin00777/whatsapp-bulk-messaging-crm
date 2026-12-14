@@ -1,5 +1,5 @@
 "use client";
-import { ArrowLeft, Ban, FileText, MessageCircle, Search, SendHorizontal, TriangleAlert } from "lucide-react";
+import { ArrowLeft, Ban, Bot, FileText, MessageCircle, Search, SendHorizontal, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { TemplateSendModal } from "@/components/template-send";
@@ -159,6 +159,16 @@ function ThreadView({ contactId, onBack, onActivity }: { contactId: number; onBa
     onActivity();
   }
 
+  async function setBot(paused: boolean) {
+    try {
+      const r = await api<{ bot: Thread["bot"] }>(`/api/inbox/${contactId}/bot`, { body: { paused } });
+      setData((t) => (t ? { ...t, bot: r.bot } : t));
+      toast(paused ? "Bot won't reply in this chat" : "Bot replies in this chat again");
+    } catch (err) {
+      toast(errMsg(err), "error");
+    }
+  }
+
   async function send(e?: React.FormEvent) {
     e?.preventDefault();
     const body = text.trim();
@@ -168,6 +178,7 @@ function ThreadView({ contactId, onBack, onActivity }: { contactId: number; onBa
       const m = await api<Message>(`/api/inbox/${contactId}/reply`, { body: { text: body } });
       setText("");
       append(m);
+      if (data?.bot === "on") reload(true);
       if (m.status === "failed") toast(m.error_message || "Message failed to send", "error");
     } catch (err) {
       toast(errMsg(err), "error");
@@ -217,6 +228,15 @@ function ThreadView({ contactId, onBack, onActivity }: { contactId: number; onBa
           <p className="truncate font-bold">{name}</p>
           <p className="truncate font-mono text-[12px] text-muted">{phone(c.phone)}</p>
         </div>
+        {data.bot && data.bot !== "off" && (
+          <button
+            onClick={() => setBot(data.bot === "on")}
+            title={data.bot === "on" ? "The AI bot answers this chat. Press to stop it here." : "The AI bot is quiet because a person is handling this chat. Press to let it reply again."}
+            className={cx("inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2 text-[12px] font-semibold", data.bot === "on" ? "border-brand-100 bg-brand-50 text-brand-700 hover:bg-brand-100" : "border-line-strong bg-surface text-ink-2 hover:bg-sunken")}
+          >
+            <Bot className="size-3.5" /> {data.bot === "on" ? "Pause bot" : "Resume bot"}
+          </button>
+        )}
         <div className="hidden flex-wrap justify-end gap-1.5 sm:flex">
           {c.opted_out ? <Badge tone="red">Opted out</Badge> : c.opted_in ? <Badge tone="green">Opted in</Badge> : <Badge>No consent</Badge>}
           <Badge tone={data.window_open ? "green" : "neutral"} dot>

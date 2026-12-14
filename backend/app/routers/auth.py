@@ -8,6 +8,7 @@ from app.db import get_db
 from app.deps import get_current_user
 from app.models import Tenant, User, utcnow
 from app.security import SESSION_COOKIE, create_session_token, hash_password, verify_password
+from app.services.features import tenant_features
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -22,11 +23,12 @@ class PasswordIn(BaseModel):
     new_password: str = Field(min_length=8)
 
 
-def user_out(user: User, tenant: Tenant | None) -> dict:
+def user_out(db: Session, user: User, tenant: Tenant | None) -> dict:
     return {
         "id": user.id, "email": user.email, "name": user.name, "role": user.role,
         "tenant": {"id": tenant.id, "name": tenant.name, "status": tenant.status,
                    "default_country_code": tenant.default_country_code} if tenant else None,
+        "features": tenant_features(db, tenant.id) if tenant else {},
     }
 
 
@@ -45,7 +47,7 @@ def login(data: LoginIn, response: Response, db: Session = Depends(get_db)):
     s = get_settings()
     response.set_cookie(SESSION_COOKIE, create_session_token(user.id), httponly=True, secure=s.cookie_secure,
                         samesite="lax", max_age=s.session_hours * 3600, path="/")
-    return user_out(user, tenant)
+    return user_out(db, user, tenant)
 
 
 @router.post("/logout")
@@ -57,7 +59,7 @@ def logout(response: Response):
 @router.get("/me")
 def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     tenant = db.get(Tenant, user.tenant_id) if user.tenant_id else None
-    return user_out(user, tenant)
+    return user_out(db, user, tenant)
 
 
 @router.post("/change-password")

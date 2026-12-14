@@ -33,7 +33,11 @@ Environment variables (copy values from your local `backend/.env`):
 | `META_APP_SECRET`, `META_VERIFY_TOKEN`, `META_GRAPH_VERSION` | same as local |
 | `SUPERADMIN_EMAIL`, `SUPERADMIN_PASSWORD` | same as local |
 | `CRON_SECRET` | same as local `.env` |
+| `OPENAI_API_KEY` | optional. Empty = each business adds its own key. Set = businesses with the chatbot feature use yours and **you** pay OpenAI |
+| `OPENAI_MODEL` | optional, default `gpt-5.4-mini` |
 | `CRON_RUN_SECONDS` | `45` |
+| `WORKER_BATCH_SIZE` | `200` |
+| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | optional, for online balance top-up. Webhook: `https://<api-project>.vercel.app/api/webhooks/razorpay`, event `payment.captured` |
 | `MAX_UPLOAD_MB` | `4` (Vercel accepts at most 4.5 MB per request) |
 
 Deploy, then open `https://<api-project>.vercel.app/api/health`. It should return `{"ok":true}`.
@@ -61,6 +65,10 @@ are sent immediately and don't wait for the cron.
 ## 4. Meta webhook
 Meta app → WhatsApp → Configuration → Callback URL `https://app.yourdomain.com/api/webhooks/whatsapp`,
 Verify token = `META_VERIFY_TOKEN`, subscribe to **messages**.
+
+## Updating
+When an update adds database tables, migrate **before** pushing the code, or logins fail until you do:
+`cd backend`, then `.venv/Scripts/alembic upgrade head`, then `git push`.
 
 ## Limits on Vercel
 - Upload files up to ~4 MB (about 50–100k rows as CSV or xlsx). Split bigger files.

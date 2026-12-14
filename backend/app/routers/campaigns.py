@@ -5,18 +5,19 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, case, func, select
+from sqlalchemy import and_, bindparam, case, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.deps import TenantCtx, audit, tenant_ctx
+from app.deps import TenantCtx, audit, require_feature, tenant_ctx
 from app.models import Campaign, Contact, Message, Template, utcnow
 from app.routers.contacts import filtered_contacts
+from app.services import media
 from app.services.accounts import daily_limit, get_account
 from app.services.sender import cancel_campaign_messages, queue_campaign_messages, recipients_last_24h
 from app.services.templating import TemplateError, build_components
 
-router = APIRouter(prefix="/api/campaigns", tags=["campaigns"])
+router = APIRouter(prefix="/api/campaigns", tags=["campaigns"], dependencies=[Depends(require_feature("campaigns"))])
 
 STATUSES = ("queued", "sending", "sent", "delivered", "read", "failed", "cancelled")
 
@@ -25,6 +26,7 @@ class Audience(BaseModel):
     mode: str = Field(default="all", pattern="^(all|filter|ids)$")
     tag: str = ""
     search: str = ""
+    status: str = Field(default="", pattern="^(|opted_in|no_consent|opted_out)$")
     contact_ids: list[int] = Field(default=[], max_length=200_000)
 
 
@@ -54,11 +56,20 @@ def _template(db: Session, ctx: TenantCtx, template_id: int | None) -> Template 
     return t
 
 
+def _header(db: Session, t: Template, given: str) -> str:
+    try:
+        return media.header_for(db, t, given)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
 def _audience_query(ctx: TenantCtx, a: Audience):
     if a.mode == "ids":
-        return select(Contact).where(Contact.tenant_id == ctx.id, Contact.id.in_(set(a.contact_ids) or {-1}))
+        return select(Contact).where(Contact.tenant_id == ctx.id, Contact.id.in_(
+            # written into the SQL as numbers: Postgres allows only 65,535 parameters, lists can be bigger
+            bindparam("contact_ids", sorted(set(a.contact_ids)) or [-1], expanding=True, literal_execute=True)))
     if a.mode == "filter":
-        return filtered_contacts(ctx.id, a.search, a.tag)
+        return filtered_contacts(ctx.id, a.search, a.tag, a.status)
     return select(Contact).where(Contact.tenant_id == ctx.id)
 
 
@@ -105,10 +116,11 @@ def check_audience(data: AudienceCheck, ctx: TenantCtx = Depends(tenant_ctx), db
 def preview(data: PreviewIn, ctx: TenantCtx = Depends(tenant_ctx), db: Session = Depends(get_db)):
     t = _template(db, ctx, data.template_id)
     q = _audience_query(ctx, data.audience).where(Contact.opted_out.is_(False)).order_by(Contact.id).limit(3)
+    header = _header(db, t, data.header_media_url)
     out = []
     for c in db.scalars(q):
         try:
-            _, text = build_components(t, data.variable_mapping, c, data.header_media_url)
+            _, text = build_components(t, data.variable_mapping, c, header)
             out.append({"contact": {"name": c.name, "phone": c.phone}, "text": text, "error": None})
         except TemplateError as e:
             out.append({"contact": {"name": c.name, "phone": c.phone}, "text": "", "error": str(e)})
@@ -128,7 +140,7 @@ def create_campaign(data: CampaignIn, ctx: TenantCtx = Depends(tenant_ctx), db: 
     now = utcnow()
     scheduled = data.scheduled_at and data.scheduled_at.timestamp() > now.timestamp() + 30
     c = Campaign(tenant_id=ctx.id, name=data.name.strip(), template_id=t.id, variable_mapping=data.variable_mapping,
-                 header_media_url=data.header_media_url.strip(), audience=data.audience.model_dump(),
+                 header_media_url=_header(db, t, data.header_media_url), audience=data.audience.model_dump(),
                  status="scheduled" if scheduled else "running", scheduled_at=data.scheduled_at if scheduled else None,
                  started_at=None if scheduled else now, created_by=ctx.user.id)
     db.add(c)
@@ -180,11 +192,22 @@ def _get(db: Session, ctx: TenantCtx, campaign_id: int) -> Campaign:
     return c
 
 
+def _waiting_for(db: Session, c: Campaign) -> str | None:
+    """Why a running campaign is on hold: tier_limit, balance, budget, or None when it is sending."""
+    if c.status != "running":
+        return None
+    mine = select(Message.error_code).where(Message.campaign_id == c.id, Message.tenant_id == c.tenant_id,
+                                            Message.status == "queued")
+    if db.scalar(mine.where(or_(Message.next_attempt_at.is_(None), Message.next_attempt_at <= utcnow())).limit(1)) is not None:
+        return None
+    return db.scalar(mine.where(Message.error_code.in_(("tier_limit", "balance", "budget"))).limit(1))
+
+
 @router.get("/{campaign_id}")
 def get_campaign(campaign_id: int, ctx: TenantCtx = Depends(tenant_ctx), db: Session = Depends(get_db)):
     c = _get(db, ctx, campaign_id)
     return {**campaign_out(db, c), "variable_mapping": c.variable_mapping, "audience": c.audience,
-            "header_media_url": c.header_media_url}
+            "header_media_url": c.header_media_url, "waiting_for": _waiting_for(db, c)}
 
 
 @router.get("/{campaign_id}/messages")

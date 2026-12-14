@@ -11,6 +11,9 @@ own WhatsApp number (official Meta Cloud API) and its own private data.
 - **Campaigns**: pick customers, pick an approved template, map `{{1}}`, `{{2}}` to columns, preview, then send now or schedule. Pause, resume and cancel. Per-campaign report and CSV export.
 - **Inbox**: every conversation with replies, delivery ticks, text reply inside the 24-hour window and template send outside it.
 - **Automation**: keyword auto-replies. STOP or UNSUBSCRIBE opts the customer out automatically.
+- **AI chatbot** (OpenAI): answers customers from the business's own website and notes. Hands the chat to the team when it doesn't know, and stays quiet after a person replies.
+- **Billing**: real WhatsApp spend read from Meta, monthly budget that holds campaigns, link to Meta's card page, cost estimate before sending.
+- **Features per business**: the super admin switches modules on or off for each client (the AI chatbot is off by default).
 - **Team members**: owners and agents.
 
 Stack: **FastAPI (Python)** + SQLAlchemy + Alembic + PostgreSQL · **Next.js** + TypeScript + Tailwind ·
@@ -120,8 +123,20 @@ Update: `git pull && docker compose up -d --build`.
 - **Never sent twice**: a row is claimed atomically before sending. If the worker crashes mid-send, the message is marked failed rather than retried.
 - Delivery statuses and replies arrive via the webhook and update reports and the inbox live.
 
-SaaS subscription billing is separate from Meta's per-conversation charges. Meta bills each business
-directly for messaging, on the payment method in their WhatsApp account.
+### Who pays Meta
+Set per business in **Super admin → Businesses → Balance**:
+
+- **Own card (default)**: Meta charges the business directly, on the payment method in its WhatsApp account.
+- **Prepaid balance**: the platform's card is on the WhatsApp account and the business spends a balance you add.
+  Set a price per message above Meta's rate plus GST. Templates are charged when sent and refunded if they fail.
+  Replies are charged only when Meta bills them. Campaigns wait at zero balance and continue after a top-up.
+  Never use this while the business's own card is on the account: it would pay twice.
+- **Online top-up** is optional: set `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and `RAZORPAY_WEBHOOK_SECRET`.
+  Razorpay webhook: `https://<api>/api/webhooks/razorpay`, event `payment.captured`.
+
+### Template images
+Templates can have a JPG or PNG header (up to 4 MB, stored in the database). The template's image is used by
+default and can be changed per campaign.
 
 ## 5. Security
 - Every business-scoped query filters by the logged-in user's `tenant_id`. Ids from another business return 404. Tests in `backend/tests/test_auth_tenancy.py` cover this.
@@ -129,7 +144,7 @@ directly for messaging, on the payment method in their WhatsApp account.
 - httpOnly session cookie, bcrypt passwords, webhook HMAC verification, upload type and size limits, audit log.
 
 ## Roadmap (not in v1)
-Meta Embedded Signup · subscriptions and Razorpay billing · forgot password and email verification · support
+Meta Embedded Signup · SaaS subscriptions · forgot password and email verification · support
 tickets · Excel report export · multi-step automation flows.
 
 API reference: [docs/API.md](docs/API.md) (and `/docs` on the running backend).

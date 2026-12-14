@@ -13,6 +13,11 @@ import type { Campaign, MsgStatus } from "@/lib/types";
 
 type Row = { id: number; contact: { id: number; name: string; phone: string }; status: MsgStatus; error_code: string; error_message: string; sent_at: string | null; delivered_at: string | null; read_at: string | null; failed_at: string | null };
 const PAGE = 50;
+const WAITING = {
+  tier_limit: ["Waiting for Meta's daily limit", "The rest go out by themselves as the 24-hour limit frees up. Nothing to do."],
+  balance: ["Waiting for balance", "Your balance is used up. The rest go out once balance is added."],
+  budget: ["Waiting: monthly budget reached", "The rest go out next month, or sooner if you raise the budget in Billing."],
+} as const;
 const STATUS_LABEL: Record<string, string> = { queued: "Waiting", sending: "Sending", sent: "Sent", delivered: "Delivered", read: "Read", failed: "Failed", cancelled: "Cancelled" };
 
 export default function CampaignDetail() {
@@ -72,10 +77,11 @@ export default function CampaignDetail() {
       <Card className="mb-6 overflow-hidden">
         <div className="px-5 pt-4 pb-5">
           <div className="mb-2 flex items-baseline justify-between text-[13px]">
-            <span className="font-semibold">{c.status === "running" ? "Sending…" : c.status === "completed" ? "Finished" : "Progress"}</span>
+            <span className="font-semibold">{c.status === "running" ? (c.waiting_for ? WAITING[c.waiting_for][0] : "Sending…") : c.status === "completed" ? "Finished" : "Progress"}</span>
             <span className="tnum text-muted"><b className="text-ink">{num(s.total - s.pending)}</b> of {num(s.total)} processed</span>
           </div>
-          <Progress value={progress} className="h-2.5" tone={c.status === "paused" ? "warn" : "brand"} />
+          <Progress value={progress} className="h-2.5" tone={c.status === "paused" || c.waiting_for ? "warn" : "brand"} />
+          {c.waiting_for && <p className="mt-2 text-[13px] text-muted">{WAITING[c.waiting_for][1]}</p>}
         </div>
         <div className="grid grid-cols-2 gap-px border-t border-line bg-line sm:grid-cols-4 xl:grid-cols-8">
           {([

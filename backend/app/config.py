@@ -27,11 +27,21 @@ class Settings(BaseSettings):
     # Worker
     run_worker_in_api: bool = True
     worker_poll_seconds: float = 1.0
-    worker_batch_size: int = 50
+    worker_batch_size: int = 200
     max_send_attempts: int = 5
     # Serverless (Vercel): a cron calls /api/cron/send; it sends for this many seconds per call
     cron_secret: str = ""
     cron_run_seconds: int = 45
+
+    # AI chatbot (OpenAI). Platform key is optional: a business can also use its own key.
+    openai_api_key: str = ""
+    openai_model: str = "gpt-5.4-mini"
+    openai_embedding_model: str = "text-embedding-3-small"
+
+    # Wallet top-up through Razorpay (optional)
+    razorpay_key_id: str = ""
+    razorpay_key_secret: str = ""
+    razorpay_webhook_secret: str = ""
 
     # Uploads
     max_upload_mb: int = 20

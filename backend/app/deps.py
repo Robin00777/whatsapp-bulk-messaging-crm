@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.models import AuditLog, Tenant, User
 from app.security import SESSION_COOKIE, decode_session_token
+from app.services.features import tenant_features
 
 
 def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
@@ -57,6 +58,14 @@ def owner_ctx(ctx: TenantCtx = Depends(tenant_ctx)) -> TenantCtx:
     if not ctx.is_owner:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the business owner can do this")
     return ctx
+
+
+def require_feature(key: str):
+    """Route dependency: 403 unless the super admin has this module on for the business."""
+    def check(ctx: TenantCtx = Depends(tenant_ctx), db: Session = Depends(get_db)) -> None:
+        if not tenant_features(db, ctx.id)[key]:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "This feature is not included in your plan")
+    return check
 
 
 def audit(db: Session, action: str, user: User | None, tenant_id: int | None, **detail) -> None:

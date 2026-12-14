@@ -1,9 +1,9 @@
 "use client";
-import { Ban, ChevronLeft, ChevronRight, Download, Plus, Search, Send, ShieldCheck, Tag, Trash2, Upload, Users, X } from "lucide-react";
+import { Ban, CheckCheck, ChevronLeft, ChevronRight, Download, Plus, Search, Send, ShieldCheck, Tag, Trash2, Upload, Users, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ContactFields, draftFrom, draftPayload, type ContactDraft } from "@/components/contact-form";
-import { useMe } from "@/components/session";
+import { useFeature, useMe } from "@/components/session";
 import { useToast } from "@/components/toast";
 import { Badge, Button, Card, ConfirmDialog, Drawer, EmptyState, ErrorBox, Input, LinkButton, LoadingBlock, Modal, Mono, PageHeader, Select, Table, Td, Th, cx } from "@/components/ui";
 import { api, errMsg, qs } from "@/lib/api";
@@ -22,6 +22,8 @@ function ConsentBadge({ c }: { c: Contact }) {
 
 export default function ContactsPage() {
   const me = useMe();
+  const canImport = useFeature("import");
+  const canExport = useFeature("export") && me.role === "owner";
   const router = useRouter();
   const toast = useToast();
   const [search, setSearch] = useState("");
@@ -106,6 +108,10 @@ export default function ContactsPage() {
   }
 
   function sendToSelected() {
+    if (allMatching) {
+      sessionStorage.setItem("campaign_filter", JSON.stringify({ search: q, tag, status, count: sel.size }));
+      return router.push("/campaigns/new?from=filter");
+    }
     sessionStorage.setItem("campaign_contact_ids", JSON.stringify([...sel]));
     router.push("/campaigns/new?from=contacts");
   }
@@ -117,14 +123,16 @@ export default function ContactsPage() {
         sub={data ? `${plural(total, "customer")}${filtered ? " match your filters" : " saved"}` : "Your customer list"}
         actions={
           <>
-            {me.role === "owner" && (
+            {canExport && (
               <LinkButton href={`/api/contacts/export/csv${filterQs}`} download icon={<Download className="size-4" />}>
                 Export CSV
               </LinkButton>
             )}
-            <LinkButton href="/contacts/import" icon={<Upload className="size-4" />}>
-              Import
-            </LinkButton>
+            {canImport && (
+              <LinkButton href="/contacts/import" icon={<Upload className="size-4" />}>
+                Import
+              </LinkButton>
+            )}
             <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setAdding(true)}>
               Add contact
             </Button>
@@ -159,6 +167,12 @@ export default function ContactsPage() {
           )}
         </div>
 
+        {sel.size === 0 && total > 0 && (
+          <div className="flex items-center gap-3 border-b border-line px-3 py-2 text-[13px] text-muted">
+            <Button size="sm" icon={<CheckCheck className="size-3.5" />} onClick={selectAllMatching} loading={busy}>Select all {num(total)} {filtered ? "matching" : ""} customers</Button>
+            <span className="hidden sm:inline">or tick customers one by one</span>
+          </div>
+        )}
         {sel.size > 0 && (
           <div className="flex flex-wrap items-center gap-2 border-b border-brand-100 bg-brand-50 px-3 py-2 animate-fade">
             <p className="mr-1 text-[13px] font-semibold text-brand-700">
@@ -193,7 +207,7 @@ export default function ContactsPage() {
           filtered ? (
             <EmptyState icon={<Search />} title="No contacts match">Try a different search or clear the filters.</EmptyState>
           ) : (
-            <EmptyState icon={<Users />} title="No contacts yet" action={<div className="flex gap-2"><LinkButton href="/contacts/import" variant="primary" icon={<Upload className="size-4" />}>Import from Excel</LinkButton><Button onClick={() => setAdding(true)}>Add one</Button></div>}>
+            <EmptyState icon={<Users />} title="No contacts yet" action={<div className="flex gap-2">{canImport && <LinkButton href="/contacts/import" variant="primary" icon={<Upload className="size-4" />}>Import from Excel</LinkButton>}<Button onClick={() => setAdding(true)}>Add one</Button></div>}>
               Import your customer list from an Excel or CSV file, or add customers one by one.
             </EmptyState>
           )

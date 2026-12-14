@@ -142,6 +142,22 @@ export default function SettingsPage() {
               )
             )}
           </Card>
+          {acc?.connected && (
+            <div id="limit" className="scroll-mt-20">
+              <Card>
+                <CardHeader title="Raise your daily limit" sub={acc.daily_limit === null ? "Your number has no daily limit." : `Now: ${num(acc.daily_limit)} new customers in 24 hours. Meta sets this, not this app.`} />
+                <div className="space-y-3 p-5 text-sm text-ink-2">
+                  <p>Meta raises it in steps: <b>250 → 2,000 → 10,000 → 1,00,000 → unlimited</b>.</p>
+                  <ul className="list-disc space-y-1.5 pl-5">
+                    <li><b>From 250 to 2,000:</b> verify your business in <a className="font-semibold text-brand hover:underline" href="https://business.facebook.com/settings/security" target="_blank" rel="noreferrer">Meta Business Settings → Security Center</a>. Meta then reviews your message quality.</li>
+                    <li><b>After 2,000:</b> it goes up by itself when you use at least half of your limit within 7 days and quality stays high.</li>
+                    <li>Message only customers who agreed. Blocks and reports stop the limit from growing.</li>
+                  </ul>
+                  <p className="text-muted">You can still select everyone in one campaign. Messages over the limit wait and go out by themselves. Press Refresh above to check for a new limit; during campaigns it is also checked every 6 hours.</p>
+                </div>
+              </Card>
+            </div>
+          )}
           <PasswordCard />
         </div>
 

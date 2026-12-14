@@ -6,13 +6,15 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.deps import TenantCtx, tenant_ctx
-from app.models import Contact, Message, Template, utcnow
+from app.deps import TenantCtx, require_feature, tenant_ctx
+from app.models import ChatbotConfig, Contact, Message, Template, utcnow
+from app.services import chatbot, media, wallet
 from app.services.accounts import get_account
-from app.services.sender import send_now
-from app.services.templating import TemplateError, build_components
+from app.services.features import tenant_features
+from app.services.sender import LowBalance, send_now
+from app.services.templating import build_components
 
-router = APIRouter(prefix="/api/inbox", tags=["inbox"])
+router = APIRouter(prefix="/api/inbox", tags=["inbox"], dependencies=[Depends(require_feature("inbox"))])
 
 
 def message_out(m: Message) -> dict:
@@ -72,7 +74,28 @@ def thread(contact_id: int, before_id: int | None = None, limit: int = Query(100
     msgs = list(reversed(db.scalars(q.order_by(Message.id.desc()).limit(limit)).all()))
     return {"contact": {"id": c.id, "name": c.name, "phone": c.phone, "opted_in": c.opted_in,
                         "opted_out": c.opted_out, "last_inbound_at": c.last_inbound_at},
-            "window_open": window_open(c), "messages": [message_out(m) for m in msgs]}
+            "window_open": window_open(c), "bot": bot_state(db, ctx.id, c.id),
+            "messages": [message_out(m) for m in msgs]}
+
+
+def bot_state(db: Session, tenant_id: int, contact_id: int) -> str:
+    """off = not used by this business, on = answers this chat, paused = a person is handling it."""
+    cfg = db.get(ChatbotConfig, tenant_id)
+    if not cfg or not cfg.enabled or not tenant_features(db, tenant_id)["chatbot"]:
+        return "off"
+    return "paused" if chatbot.is_paused(db, contact_id, utcnow()) else "on"
+
+
+class BotIn(BaseModel):
+    paused: bool
+
+
+@router.post("/{contact_id}/bot")
+def set_bot(contact_id: int, data: BotIn, ctx: TenantCtx = Depends(tenant_ctx), db: Session = Depends(get_db)):
+    c = _contact(db, ctx, contact_id)
+    chatbot.pause(db, ctx.id, c.id, 24 * 365 if data.paused else 0)
+    db.commit()
+    return {"bot": bot_state(db, ctx.id, c.id)}
 
 
 @router.post("/{contact_id}/read")
@@ -101,9 +124,12 @@ def reply(contact_id: int, data: ReplyIn, ctx: TenantCtx = Depends(tenant_ctx), 
         raise HTTPException(400, "Connect WhatsApp first")
     if not window_open(c):
         raise HTTPException(400, "24-hour window is closed. The customer must message first, or send a template.")
+    if not wallet.can_reply(db, ctx.id):
+        raise HTTPException(402, "Your balance is used up. Add balance on the Billing page to keep replying.")
     m = Message(tenant_id=ctx.id, contact_id=c.id, user_id=ctx.user.id, direction="out", type="text",
                 body=data.text, status="sending")
     c.unread_count = 0
+    chatbot.pause_for_human(db, ctx.id, c.id)
     m = send_now(db, m, acc)
     return message_out(m)
 
@@ -123,11 +149,14 @@ def send_template(contact_id: int, data: TemplateReplyIn, ctx: TenantCtx = Depen
     if (t.category or "").upper() == "MARKETING" and not c.opted_in:
         raise HTTPException(400, "This contact has not opted in to marketing messages")
     try:
-        comps, text = build_components(t, data.variable_mapping, c, data.header_media_url)
-    except TemplateError as e:
+        comps, text = build_components(t, data.variable_mapping, c, media.header_for(db, t, data.header_media_url))
+    except ValueError as e:
         raise HTTPException(422, str(e))
     m = Message(tenant_id=ctx.id, contact_id=c.id, user_id=ctx.user.id, direction="out", type="template",
                 body=text, status="sending",
-                payload={"name": t.name, "language": t.language, "components": comps})
-    m = send_now(db, m, acc)
+                payload={"name": t.name, "language": t.language, "components": comps, "category": t.category})
+    try:
+        m = send_now(db, m, acc)
+    except LowBalance:
+        raise HTTPException(402, "Not enough balance. Add balance on the Billing page.")
     return message_out(m)

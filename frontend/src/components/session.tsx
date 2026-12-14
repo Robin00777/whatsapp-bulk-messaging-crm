@@ -2,7 +2,7 @@
 import { useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useState } from "react";
 import { api } from "@/lib/api";
-import type { Me } from "@/lib/types";
+import type { Feature, Me } from "@/lib/types";
 import { Spinner } from "./ui";
 
 const Ctx = createContext<Me | null>(null);
@@ -11,6 +11,11 @@ export function useMe(): Me {
   const me = useContext(Ctx);
   if (!me) throw new Error("useMe outside SessionGate");
   return me;
+}
+
+/** Is this module included for the logged-in business? (Set per business by the super admin.) */
+export function useFeature(key: Feature): boolean {
+  return useMe().features?.[key] ?? true;
 }
 
 /** Loads /api/auth/me; redirects to /login if not logged in, or to the right home if the role doesn't match. */

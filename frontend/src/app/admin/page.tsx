@@ -1,12 +1,13 @@
 "use client";
-import { Building2, KeyRound, Plus, Search } from "lucide-react";
+import { Building2, KeyRound, Plus, Search, SlidersHorizontal, Wallet } from "lucide-react";
 import { useState } from "react";
+import { AdminWallet } from "@/components/admin-wallet";
 import { useToast } from "@/components/toast";
-import { Badge, Button, Card, ConfirmDialog, EmptyState, ErrorBox, Field, Input, LoadingBlock, Modal, Mono, PageHeader, QualityBadge, Skeleton, Table, Td, Th, cx } from "@/components/ui";
+import { Badge, Button, Card, ConfirmDialog, EmptyState, ErrorBox, Field, Input, LoadingBlock, Modal, Mono, PageHeader, QualityBadge, Skeleton, Switch, Table, Td, Th, cx } from "@/components/ui";
 import { api, errMsg } from "@/lib/api";
-import { dateOnly, num, pct } from "@/lib/format";
+import { dateOnly, money, num, pct } from "@/lib/format";
 import { useApi } from "@/lib/hooks";
-import type { AdminStats, AdminTenant } from "@/lib/types";
+import type { AdminStats, AdminTenant, Feature, Features } from "@/lib/types";
 
 export default function AdminPage() {
   const toast = useToast();
@@ -16,6 +17,8 @@ export default function AdminPage() {
   const [adding, setAdding] = useState(false);
   const [suspend, setSuspend] = useState<AdminTenant | null>(null);
   const [reset, setReset] = useState<AdminTenant | null>(null);
+  const [wallet, setWallet] = useState<AdminTenant | null>(null);
+  const [feat, setFeat] = useState<AdminTenant | null>(null);
   const [busy, setBusy] = useState(false);
 
   const list = (data || []).filter((t) => !q || `${t.name} ${t.owner?.email || ""} ${t.whatsapp?.display_phone_number || ""}`.toLowerCase().includes(q.toLowerCase()));
@@ -80,7 +83,7 @@ export default function AdminPage() {
         ) : (
           <Table>
             <thead>
-              <tr><Th>Business</Th><Th className="hidden md:table-cell">WhatsApp</Th><Th className="text-right">Contacts</Th><Th className="hidden text-right sm:table-cell">Messages</Th><Th>Status</Th><Th className="hidden lg:table-cell">Created</Th><Th className="text-right">Actions</Th></tr>
+              <tr><Th>Business</Th><Th className="hidden md:table-cell">WhatsApp</Th><Th className="text-right">Contacts</Th><Th className="hidden text-right sm:table-cell">Messages</Th><Th className="text-right">Balance</Th><Th>Status</Th><Th className="hidden 2xl:table-cell">Created</Th><Th className="text-right">Actions</Th></tr>
             </thead>
             <tbody className="tnum">
               {list.map((t) => (
@@ -101,12 +104,15 @@ export default function AdminPage() {
                   </Td>
                   <Td className="text-right">{num(t.contacts)}</Td>
                   <Td className="hidden text-right sm:table-cell">{num(t.messages_sent)}</Td>
+                  <Td className="text-right whitespace-nowrap">{t.balance === null ? <span className="text-[12.5px] text-faint">Own card</span> : <span className={cx("font-semibold", t.balance <= 0 && "text-danger")}>{money(t.balance)}</span>}</Td>
                   <Td><Badge tone={t.status === "active" ? "green" : "red"} dot>{t.status === "active" ? "Active" : "Suspended"}</Badge></Td>
                   <Td className="hidden whitespace-nowrap text-muted lg:table-cell">{dateOnly(t.created_at)}</Td>
                   <Td className="text-right whitespace-nowrap">
                     <div className="inline-flex gap-1">
+                      <Button size="sm" variant="ghost" icon={<Wallet className="size-3.5" />} onClick={() => setWallet(t)} title="Add balance and set message prices">Balance</Button>
+                      <Button size="sm" variant="ghost" icon={<SlidersHorizontal className="size-3.5" />} onClick={() => setFeat(t)} title="Choose what this business can use">Features</Button>
                       <Button size="sm" variant="ghost" icon={<KeyRound className="size-3.5" />} onClick={() => setReset(t)} disabled={!t.owner} title="Reset owner password">
-                        <span className="hidden xl:inline">Reset password</span>
+                        <span className="hidden 2xl:inline">Reset password</span>
                       </Button>
                       {t.status === "active" ? (
                         <Button size="sm" onClick={() => setSuspend(t)}>Suspend</Button>
@@ -123,11 +129,59 @@ export default function AdminPage() {
       </Card>
 
       <AddBusiness open={adding} onClose={() => setAdding(false)} onDone={() => { reload(true); stats.reload(true); }} />
+      {wallet && <AdminWallet tenant={wallet} onClose={() => setWallet(null)} onChange={() => reload(true)} />}
+      {feat && <FeaturesModal tenant={feat} onClose={() => setFeat(null)} onSaved={(features) => setData((l) => l?.map((x) => (x.id === feat.id ? { ...x, features } : x)) ?? null)} />}
       <ResetPassword tenant={reset} onClose={() => setReset(null)} />
       <ConfirmDialog open={!!suspend} onClose={() => setSuspend(null)} onConfirm={() => suspend && setStatus(suspend, "suspended")} loading={busy} danger title={`Suspend ${suspend?.name}?`} confirmLabel="Suspend">
         Their users can&apos;t log in and running campaigns are paused. You can activate them again any time.
       </ConfirmDialog>
     </>
+  );
+}
+
+const FEATURE_HELP: Record<Feature, string> = {
+  inbox: "Read and answer customer messages",
+  campaigns: "Send templates to many customers. Turning this off pauses running campaigns",
+  import: "Upload Excel or CSV customer lists",
+  export: "Download contacts as CSV",
+  automation: "Fixed replies to keywords",
+  billing: "Meta spend and monthly budget",
+  team: "Add staff logins",
+  chatbot: "AI answers from the website and notes. Uses their OpenAI key, or yours if one is set on the server",
+};
+
+function FeaturesModal({ tenant, onClose, onSaved }: { tenant: AdminTenant; onClose: () => void; onSaved: (f: Features) => void }) {
+  const toast = useToast();
+  const { data: catalog, error } = useApi<{ key: Feature; label: string }[]>("/api/admin/features");
+  const [f, setF] = useState<Features>(tenant.features);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  async function save() {
+    setBusy(true);
+    setErr(null);
+    try {
+      onSaved(await api<Features>(`/api/admin/tenants/${tenant.id}/features`, { method: "PUT", body: f }));
+      toast(`Features updated for ${tenant.name}`);
+      onClose();
+    } catch (e) {
+      setErr(errMsg(e));
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal open onClose={onClose} title={`Features for ${tenant.name}`} sub="Dashboard, contacts, templates and settings are always included." footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" onClick={save} loading={busy} disabled={!catalog}>Save features</Button></>}>
+      {error ? <ErrorBox message={error} /> : !catalog ? <LoadingBlock rows={6} /> : (
+        <ul className="-my-2 divide-y divide-line">
+          {catalog.map((c) => (
+            <li key={c.key} className="flex items-center justify-between gap-4 py-3">
+              <div><p className="text-sm font-semibold">{c.label}</p><p className="text-[12.5px] text-muted">{FEATURE_HELP[c.key]}</p></div>
+              <Switch checked={f[c.key]} onChange={(v) => setF({ ...f, [c.key]: v })} label={c.label} />
+            </li>
+          ))}
+        </ul>
+      )}
+      {err && <ErrorBox message={err} className="mt-4" />}
+    </Modal>
   );
 }
 

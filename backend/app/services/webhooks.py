@@ -2,6 +2,7 @@
 import hashlib
 import hmac
 import logging
+import time
 from datetime import datetime, timezone
 
 from sqlalchemy import select
@@ -9,7 +10,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models import AutoReply, Contact, Message, WhatsAppAccount, utcnow
+from app.services import chatbot, wallet
 from app.services.accounts import client_for
+from app.services.features import tenant_features
 from app.services.meta import MetaError
 
 log = logging.getLogger("webhooks")
@@ -59,12 +62,20 @@ def _message_text(m: dict) -> tuple[str, str]:
 
 
 def handle_status(db: Session, account: WhatsAppAccount, st: dict) -> None:
-    msg = db.scalar(select(Message).where(Message.wa_message_id == st.get("id"),
-                                          Message.tenant_id == account.tenant_id))
+    find = select(Message).where(Message.wa_message_id == st.get("id"), Message.tenant_id == account.tenant_id)
+    msg = db.scalar(find)
+    if not msg and db.scalar(select(Message.id).where(Message.tenant_id == account.tenant_id,
+                                                      Message.status == "sending").limit(1)):
+        # a campaign is being sent right now: the sender may not have saved this id yet
+        db.commit()
+        time.sleep(1.5)
+        msg = db.scalar(find)
     if not msg:
         return
     new, when = st.get("status", ""), _ts(st.get("timestamp"))
+    wallet.apply_meta_pricing(db, msg, new, st.get("pricing"))
     if new == "failed":
+        wallet.refund(db, msg.id)
         err = (st.get("errors") or [{}])[0]
         msg.status, msg.failed_at = "failed", when
         msg.error_code = str(err.get("code", ""))
@@ -120,11 +131,15 @@ def auto_reply(db: Session, account: WhatsAppAccount, msg: Message) -> None:
     reply_text = None
     if word in OPT_OUT_WORDS:
         reply_text = "You have been unsubscribed and will not receive marketing messages. Reply START to subscribe again."
-    else:
+    elif tenant_features(db, account.tenant_id)["automation"]:
         rule = db.scalar(select(AutoReply).where(AutoReply.tenant_id == account.tenant_id, AutoReply.is_active.is_(True),
                                                  AutoReply.keyword == word))
         if rule:
             reply_text = rule.reply_text
+    if word not in OPT_OUT_WORDS and not wallet.can_reply(db, account.tenant_id):
+        return
+    if not reply_text and word not in OPT_IN_WORDS:
+        reply_text = chatbot.answer_for(db, account, msg)
     if not reply_text:
         return
     out = Message(tenant_id=account.tenant_id, contact_id=contact.id, direction="out", type="text",
@@ -158,6 +173,10 @@ def process_payload(db: Session, payload: dict, send_auto_replies: bool = True) 
                         msg = handle_incoming(db, account, m, profiles)
                 except IntegrityError:
                     continue
+                # Save first: the AI reply can take seconds, and if Meta re-sends the webhook
+                # meanwhile it must already find this message (no double replies).
+                db.commit()
                 if msg and send_auto_replies:
                     auto_reply(db, account, msg)
+                    db.commit()
             db.commit()

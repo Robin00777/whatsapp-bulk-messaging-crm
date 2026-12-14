@@ -3,6 +3,7 @@ import json
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import PlainTextResponse
 from sqlalchemy.orm import Session
 
@@ -33,7 +34,8 @@ async def receive(request: Request, db: Session = Depends(get_db)):
     except ValueError:
         raise HTTPException(400, "Invalid JSON")
     try:
-        process_payload(db, payload)
+        # off the event loop: this does database, Meta and OpenAI calls
+        await run_in_threadpool(process_payload, db, payload)
     except Exception:  # Always 200 after a valid signature, or Meta keeps retrying the batch
         log.exception("webhook processing failed")
         db.rollback()

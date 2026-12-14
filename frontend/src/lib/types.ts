@@ -1,6 +1,10 @@
 export type Role = "super_admin" | "owner" | "agent";
 
+export type Feature = "inbox" | "campaigns" | "import" | "export" | "automation" | "billing" | "team" | "chatbot";
+export type Features = Record<Feature, boolean>;
+
 export type Me = {
+  features?: Features;
   id: number;
   email: string;
   name: string;
@@ -54,6 +58,7 @@ export type Conversation = {
 export type Thread = {
   contact: { id: number; name: string; phone: string; opted_in: boolean; opted_out: boolean; last_inbound_at: string | null };
   window_open: boolean;
+  bot?: "off" | "on" | "paused";
   messages: Message[];
 };
 
@@ -65,7 +70,7 @@ export type TemplateComponent = {
 export type Template = {
   id: number; name: string; language: string; category: string; status: string; components: TemplateComponent[];
   parameter_format: string; rejected_reason: string; synced_at: string | null;
-  variables: { key: string; label: string }[]; header_media: string | null;
+  variables: { key: string; label: string }[]; header_media: string | null; header_ref: string; header_image: string;
 };
 
 export type WaAccount =
@@ -89,9 +94,10 @@ export type Campaign = {
   template: { id: number; name: string; language: string; category: string };
   scheduled_at: string | null; started_at: string | null; completed_at: string | null; created_at: string;
   stats: CampaignStats;
+  waiting_for?: "tier_limit" | "balance" | "budget" | null;
 };
 
-export type Audience = { mode: "all" | "filter" | "ids"; tag?: string; search?: string; contact_ids?: number[] };
+export type Audience = { mode: "all" | "filter" | "ids"; tag?: string; search?: string; status?: string; contact_ids?: number[] };
 
 export type AudienceStats = {
   selected: number; requested_ids: number | null; duplicates_removed: number; suppressed_opted_out: number;
@@ -119,7 +125,31 @@ export type AdminStats = {
   failed: number; messages_in: number;
 };
 
+export type Budget = { monthly_budget: number | null; stop_at_budget: boolean; remaining: number | null };
+export type WalletInfo = {
+  enabled: boolean; currency: string; balance: number; rates: Record<string, number>; spent_this_month: number; messages_this_month: number;
+  by_category: { category: string; volume: number; cost: number }[]; series: { date: string; cost: number }[];
+  entries: { id: number; kind: string; amount: number; note: string; created_at: string }[]; online_payment: boolean;
+};
+export type Billing =
+  | ({ mode: "wallet" } & WalletInfo)
+  | { mode: "meta"; connected: false; budget: Budget }
+  | {
+      mode: "meta"; connected: true; currency: string; spent_this_month: number; messages_this_month: number;
+      by_category: { category: string; volume: number; cost: number }[]; series: { date: string; cost: number }[];
+      rates: Record<string, number>; can_send: string; issues: string[]; budget: Budget; checked_at: string;
+    };
+
+export type BotConfig = {
+  enabled: boolean; instructions: string; handoff_message: string; has_own_key: boolean; platform_key: boolean;
+  model: string; daily_limit: number; pause_hours: number; used_today: number; knowledge: { used: number; max: number };
+  stats: { answered: number; handoff: number; error: number; tokens: number }; last_error: string;
+};
+export type BotSource = { id: number; kind: "website" | "text"; title: string; url: string; content: string; pages: number; chunks: number; updated_at: string };
+
 export type AdminTenant = {
+  balance: number | null;
+  features: Features;
   id: number; name: string; status: "active" | "suspended"; created_at: string; default_country_code: string;
   owner: { id: number; email: string; name: string } | null; whatsapp: WaSummary | null; contacts: number; messages_sent: number;
 };

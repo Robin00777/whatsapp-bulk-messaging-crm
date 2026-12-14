@@ -1,28 +1,31 @@
+import re
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import WhatsAppAccount
+from app.models import WhatsAppAccount, utcnow
 from app.security import decrypt_secret
 from app.services.meta import MetaClient
 
-# Unique-recipient caps per rolling 24h for Meta messaging limit tiers.
-TIER_LIMITS = {
-    "TIER_50": 50,
-    "TIER_250": 250,
-    "TIER_1K": 1_000,
-    "TIER_2K": 2_000,
-    "TIER_10K": 10_000,
-    "TIER_100K": 100_000,
-    "TIER_UNLIMITED": None,
-}
-
-
 def daily_limit(account: WhatsAppAccount) -> int | None:
-    """None = unknown/unlimited. Unknown tiers default to the safe 250."""
+    """New customers Meta lets this business message per rolling 24h (TIER_250, TIER_2K, ...).
+
+    None = unlimited. Anything unknown counts as the safe 250.
+    """
     tier = (account.messaging_limit_tier or "").upper()
-    if not tier:
-        return 250
-    return TIER_LIMITS.get(tier, 250)
+    if "UNLIMITED" in tier:
+        return None
+    m = re.fullmatch(r"TIER_(\d+)(K?)", tier)
+    return int(m.group(1)) * (1000 if m.group(2) else 1) if m else 250
+
+
+def apply_phone_info(account: WhatsAppAccount, info: dict) -> None:
+    account.display_phone_number = info.get("display_phone_number", "") or ""
+    account.verified_name = info.get("verified_name", "") or ""
+    account.quality_rating = info.get("quality_rating", "") or ""
+    account.messaging_limit_tier = (info.get("whatsapp_business_manager_messaging_limit")
+                                    or info.get("messaging_limit_tier") or "")
+    account.last_checked_at = utcnow()
 
 
 def get_account(db: Session, tenant_id: int) -> WhatsAppAccount | None:

@@ -25,6 +25,10 @@ class MetaError(Exception):
         return self.code in RETRYABLE_CODES
 
 
+# Shared so a campaign reuses connections instead of a new TLS handshake per message. Thread-safe.
+_http = httpx.Client(limits=httpx.Limits(max_connections=100, max_keepalive_connections=50))
+
+
 @dataclass
 class MetaClient:
     access_token: str
@@ -36,10 +40,10 @@ class MetaClient:
     def base(self) -> str:
         return f"https://graph.facebook.com/{get_settings().meta_graph_version}"
 
-    def _request(self, method: str, path: str, **kwargs) -> dict:
-        headers = {"Authorization": f"Bearer {self.access_token}"}
+    def _request(self, method: str, path: str, headers: dict | None = None, **kwargs) -> dict:
+        headers = {"Authorization": f"Bearer {self.access_token}", **(headers or {})}
         try:
-            r = httpx.request(method, f"{self.base}/{path}", headers=headers, timeout=self.timeout, **kwargs)
+            r = _http.request(method, f"{self.base}/{path}", headers=headers, timeout=self.timeout, **kwargs)
         except httpx.HTTPError as e:
             raise MetaError(f"Network error talking to Meta: {e}") from e
         try:
@@ -78,11 +82,21 @@ class MetaClient:
     # --- account -------------------------------------------------------
     def phone_info(self) -> dict:
         return self._request("GET", self.phone_number_id, params={
-            "fields": "display_phone_number,verified_name,quality_rating,messaging_limit_tier,throughput"})
+            "fields": "display_phone_number,verified_name,quality_rating,whatsapp_business_manager_messaging_limit,throughput"})
 
     def subscribe_app(self) -> None:
         """Subscribe our Meta app to this WABA so its webhooks reach the platform."""
         self._request("POST", f"{self.waba_id}/subscribed_apps")
+
+    def pricing_analytics(self, start: int, end: int) -> list[dict]:
+        """Real cost + volume per day and category, in the WABA's currency."""
+        field = (f"pricing_analytics.start({start}).end({end}).granularity(DAILY)"
+                 '.metric_types(["COST","VOLUME"]).dimensions(["PRICING_CATEGORY","PRICING_TYPE"])')
+        data = self._request("GET", self.waba_id, params={"fields": field}).get("pricing_analytics", {})
+        return [p for d in data.get("data", []) for p in d.get("data_points", [])]
+
+    def waba_status(self) -> dict:
+        return self._request("GET", self.waba_id, params={"fields": "currency,health_status"})
 
     # --- templates -----------------------------------------------------
     def list_templates(self) -> list[dict]:
@@ -96,6 +110,19 @@ class MetaClient:
             if not after or not data.get("paging", {}).get("next"):
                 return out
             params = {**params, "after": after}
+
+    def upload_header_example(self, data: bytes, mime: str, name: str) -> str:
+        """Upload the sample image Meta reviews with a template. Returns the header handle."""
+        app_id = self._request("GET", "app", params={"fields": "id"})["id"]
+        session = self._request("POST", f"{app_id}/uploads", params={
+            "file_name": name, "file_length": len(data), "file_type": mime})["id"]
+        return self._request("POST", session, headers={"Authorization": f"OAuth {self.access_token}", "file_offset": "0"},
+                             content=data)["h"]
+
+    def upload_media(self, data: bytes, mime: str, name: str) -> str:
+        """Upload an image for sending. Returns a media id (valid for 30 days on this number)."""
+        return self._request("POST", f"{self.phone_number_id}/media", data={"messaging_product": "whatsapp", "type": mime},
+                             files={"file": (name, data, mime)})["id"]
 
     def create_template(self, payload: dict) -> dict:
         return self._request("POST", f"{self.waba_id}/message_templates", json=payload)

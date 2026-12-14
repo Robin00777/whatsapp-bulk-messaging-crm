@@ -10,6 +10,20 @@ const nf = new Intl.NumberFormat("en-IN");
 export const num = (n: number | null | undefined) => nf.format(n ?? 0);
 export const pct = (n: number | null | undefined) => `${(n ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 1 })}%`;
 
+/** Small amounts keep more decimals (one message can cost Rs 0.115). */
+export function money(n: number, currency = "INR"): string {
+  const max = n !== 0 && Math.abs(n) < 1 ? 3 : 2;
+  return n.toLocaleString("en-IN", { style: "currency", currency, minimumFractionDigits: Number.isInteger(n) ? 0 : 2, maximumFractionDigits: max });
+}
+
+/** "media:12" is an image stored by us; anything else is already a link. */
+export const mediaUrl = (ref: string) => (ref.startsWith("media:") ? `/api/media/${ref.slice(6)}` : ref);
+
+export function categoryName(c: string): string {
+  const s = c.replace(/_/g, " ").toLowerCase();
+  return s === "service" ? "Replies (service)" : s.charAt(0).toUpperCase() + s.slice(1);
+}
+
 export function dateTime(s: string | null | undefined): string {
   const d = toDate(s);
   return d ? d.toLocaleString("en-IN", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" }) : "—";

@@ -2,7 +2,7 @@
 import { ArrowRight, BookUser, CircleX, Eye, MessageSquareReply, Plug, Send, Upload } from "lucide-react";
 import Link from "next/link";
 import { ActivityChart } from "@/components/activity-chart";
-import { useMe } from "@/components/session";
+import { useFeature, useMe } from "@/components/session";
 import { Badge, CampaignPill, Card, CardHeader, EmptyState, ErrorBox, LinkButton, PageHeader, QualityBadge, Skeleton, cx } from "@/components/ui";
 import { dateOnly, num, pct } from "@/lib/format";
 import { useApi } from "@/lib/hooks";
@@ -24,6 +24,8 @@ function Kpi({ label, value, sub, icon, tone = "ink", delay = 0 }: { label: stri
 
 export default function DashboardPage() {
   const me = useMe();
+  const canImport = useFeature("import");
+  const canSend = useFeature("campaigns");
   const { data: d, error, loading, reload } = useApi<Dashboard>("/api/dashboard?days=30", { poll: 30000 });
   const firstName = (me.name || "").split(" ")[0];
   const hasActivity = d ? d.series.some((r) => r.sent || r.received || r.failed) : false;
@@ -35,12 +37,16 @@ export default function DashboardPage() {
         sub="Your WhatsApp messages over the last 30 days."
         actions={
           <>
-            <LinkButton href="/contacts/import" icon={<Upload className="size-4" />}>
-              Import customers
-            </LinkButton>
-            <LinkButton href="/campaigns/new" variant="primary" icon={<Send className="size-4" />}>
-              New campaign
-            </LinkButton>
+            {canImport && (
+              <LinkButton href="/contacts/import" icon={<Upload className="size-4" />}>
+                Import customers
+              </LinkButton>
+            )}
+            {canSend && (
+              <LinkButton href="/campaigns/new" variant="primary" icon={<Send className="size-4" />}>
+                New campaign
+              </LinkButton>
+            )}
           </>
         }
       />
@@ -89,7 +95,7 @@ export default function DashboardPage() {
           <CardHeader title="Activity" sub="Messages per day, last 30 days" />
           <div className="px-5 py-4">
             {loading && !d ? <Skeleton className="h-52 w-full" /> : d && hasActivity ? <ActivityChart series={d.series} /> : (
-              <EmptyState icon={<Send />} title="No messages yet" action={<LinkButton href="/campaigns/new" variant="primary">Send your first campaign</LinkButton>}>
+              <EmptyState icon={<Send />} title="No messages yet" action={canSend && <LinkButton href="/campaigns/new" variant="primary">Send your first campaign</LinkButton>}>
                 Once you send a campaign or get a reply, daily activity will show here.
               </EmptyState>
             )}
@@ -151,7 +157,7 @@ export default function DashboardPage() {
           </Card>
         </div>
       </div>
-      {d && d.contacts.total === 0 && (
+      {d && canImport && d.contacts.total === 0 && (
         <p className="mt-6 text-center text-[13px] text-muted">
           Tip: start by <Link href="/contacts/import" className="font-semibold text-brand hover:underline">importing your customers</Link> from Excel.
         </p>

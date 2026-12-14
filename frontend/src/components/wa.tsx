@@ -76,7 +76,7 @@ export function Bubble({ dir, children, time, status, error, label, tail = true,
 }
 
 /** Preview of a Meta template as a WhatsApp message (header / body / footer / buttons). */
-export function TemplateBubble({ components, values, className }: { components: TemplateComponent[]; values?: Record<string, string>; className?: string }) {
+export function TemplateBubble({ components, values, image, className }: { components: TemplateComponent[]; values?: Record<string, string>; image?: string; className?: string }) {
   const get = (t: string) => components.find((c) => c.type?.toUpperCase() === t);
   const header = get("HEADER");
   const body = get("BODY");
@@ -88,7 +88,11 @@ export function TemplateBubble({ components, values, className }: { components: 
   return (
     <div className={cx("max-w-[300px]", className)}>
       <div className="relative rounded-lg rounded-tl-none bg-bubble-in px-2 pt-2 pb-1 text-[13.5px] leading-[1.4] text-[#111b21] shadow-[0_1px_0.5px_rgba(11,20,26,.13)] bubble-tail-in">
-        {header && fmt && fmt !== "TEXT" && (
+        {header && fmt === "IMAGE" && image && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={image} alt="" className="mb-1.5 max-h-56 w-full rounded-md bg-[#d1d7db] object-cover" />
+        )}
+        {header && fmt && fmt !== "TEXT" && !(fmt === "IMAGE" && image) && (
           <div className="mb-1.5 grid aspect-[1.9] place-items-center rounded-md bg-[#d1d7db] text-[11px] font-semibold tracking-wider text-[#54656f] uppercase">{fmt.toLowerCase()}</div>
         )}
         {header?.text && (

@@ -12,6 +12,8 @@ if (process.env.VERCEL && (!process.env.BACKEND_URL || /localhost|127\.0\.0\.1/.
 
 const nextConfig: NextConfig = {
   output: process.env.VERCEL ? undefined : "standalone",
+  // Reading a website for the chatbot can take up to a minute (default is 30 s)
+  experimental: { proxyTimeout: 60_000 },
   async rewrites() {
     return [{ source: "/api/:path*", destination: `${backend}/api/:path*` }];
   },

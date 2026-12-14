@@ -8,9 +8,10 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.deps import TenantCtx, audit, owner_ctx, tenant_ctx
-from app.models import Campaign, Template, WhatsAppAccount, utcnow
+from app.models import Campaign, Template, TemplateMedia, WhatsAppAccount, utcnow
 from app.security import encrypt_secret
-from app.services.accounts import client_for, daily_limit, get_account
+from app.services import media
+from app.services.accounts import apply_phone_info, client_for, daily_limit, get_account
 from app.services.meta import MetaClient, MetaError
 from app.services.templating import template_slots
 
@@ -40,14 +41,6 @@ def account_out(a: WhatsAppAccount | None) -> dict:
     }
 
 
-def _apply_info(a: WhatsAppAccount, info: dict) -> None:
-    a.display_phone_number = info.get("display_phone_number", "") or ""
-    a.verified_name = info.get("verified_name", "") or ""
-    a.quality_rating = info.get("quality_rating", "") or ""
-    a.messaging_limit_tier = info.get("messaging_limit_tier", "") or ""
-    a.last_checked_at = utcnow()
-
-
 @router.get("/account")
 def get_whatsapp(ctx: TenantCtx = Depends(tenant_ctx), db: Session = Depends(get_db)):
     return account_out(get_account(db, ctx.id))
@@ -74,7 +67,7 @@ def connect(data: ConnectIn, ctx: TenantCtx = Depends(owner_ctx), db: Session = 
     a.phone_number_id, a.waba_id = data.phone_number_id, data.waba_id
     a.access_token_enc = encrypt_secret(data.access_token.strip())
     a.rate_per_second, a.status, a.connected_at = data.rate_per_second, "connected", utcnow()
-    _apply_info(a, info)
+    apply_phone_info(a, info)
     db.add(a)
     audit(db, "whatsapp.connect", ctx.user, ctx.id, phone_number_id=a.phone_number_id, waba_id=a.waba_id)
     db.commit()
@@ -87,7 +80,7 @@ def refresh(ctx: TenantCtx = Depends(tenant_ctx), db: Session = Depends(get_db))
     if not a:
         raise HTTPException(404, "WhatsApp is not connected")
     try:
-        _apply_info(a, client_for(a).phone_info())
+        apply_phone_info(a, client_for(a).phone_info())
         a.status = "connected"
     except MetaError as e:
         a.status = "error"
@@ -121,8 +114,13 @@ def disconnect(ctx: TenantCtx = Depends(owner_ctx), db: Session = Depends(get_db
 
 
 # ---------------------------------------------------------------- templates
-def template_out(t: Template) -> dict:
-    return {"id": t.id, "name": t.name, "language": t.language, "category": t.category, "status": t.status,
+def template_out(t: Template, media_id: int | None = None) -> dict:
+    """header_ref/header_image: the image the template was made with here, or Meta's sample of it."""
+    sample = next((u for c in t.components or [] if c.get("type", "").upper() == "HEADER" and c.get("format") == "IMAGE"
+                   for u in (c.get("example") or {}).get("header_handle", []) if str(u).startswith("https://")), "")
+    return {"header_ref": f"{media.PREFIX}{media_id}" if media_id else "",
+            "header_image": f"/api/media/{media_id}" if media_id else sample,
+            "id": t.id, "name": t.name, "language": t.language, "category": t.category, "status": t.status,
             "components": t.components, "parameter_format": t.parameter_format,
             "rejected_reason": t.rejected_reason, "synced_at": t.synced_at, **template_slots(t)}
 
@@ -132,7 +130,8 @@ def list_templates(status: str = "", ctx: TenantCtx = Depends(tenant_ctx), db: S
     q = select(Template).where(Template.tenant_id == ctx.id)
     if status:
         q = q.where(Template.status == status.upper())
-    return [template_out(t) for t in db.scalars(q.order_by(Template.name))]
+    q = q.outerjoin(TemplateMedia, TemplateMedia.template_id == Template.id).add_columns(TemplateMedia.media_id)
+    return [template_out(t, mid) for t, mid in db.execute(q.order_by(Template.name))]
 
 
 @router.get("/templates/{template_id}")
@@ -140,7 +139,8 @@ def get_template(template_id: int, ctx: TenantCtx = Depends(tenant_ctx), db: Ses
     t = db.scalar(select(Template).where(Template.id == template_id, Template.tenant_id == ctx.id))
     if not t:
         raise HTTPException(404, "Template not found")
-    return template_out(t)
+    link = db.get(TemplateMedia, t.id)
+    return template_out(t, link.media_id if link else None)
 
 
 @router.post("/templates/sync")
@@ -188,6 +188,7 @@ class TemplateCreate(BaseModel):
     language: str = "en"
     category: str = Field(pattern="^(MARKETING|UTILITY)$")
     header_text: str = Field(default="", max_length=60)
+    header_media: str = Field(default="", max_length=50)  # "media:<id>" from POST /api/media
     body_text: str = Field(min_length=1, max_length=1024)
     body_examples: list[str] = []
     footer_text: str = Field(default="", max_length=60)
@@ -200,7 +201,16 @@ def create_template(data: TemplateCreate, ctx: TenantCtx = Depends(tenant_ctx), 
     if not a:
         raise HTTPException(400, "Connect WhatsApp first")
     comps: list[dict] = []
-    if data.header_text:
+    image = None
+    if data.header_media:
+        if data.header_text:
+            raise HTTPException(422, "Use either a header text or an image, not both")
+        image = media.find(db, ctx.id, data.header_media)
+        if not image:
+            raise HTTPException(422, "Image not found. Upload it again.")
+        # the review sample is added below, once everything else is valid
+        comps.append({"type": "HEADER", "format": "IMAGE"})
+    elif data.header_text:
         comps.append({"type": "HEADER", "format": "TEXT", "text": data.header_text})
     body: dict = {"type": "BODY", "text": data.body_text}
     nvars = len(set(re.findall(r"\{\{\s*(\d+)\s*\}\}", data.body_text)))
@@ -224,6 +234,9 @@ def create_template(data: TemplateCreate, ctx: TenantCtx = Depends(tenant_ctx), 
             btns.append(item)
         comps.append({"type": "BUTTONS", "buttons": btns})
     try:
+        if image:
+            handle = client_for(a).upload_header_example(image.data, image.mime, image.filename or "image")
+            comps[0]["example"] = {"header_handle": [handle]}
         res = client_for(a).create_template({"name": data.name, "language": data.language,
                                              "category": data.category, "components": comps})
     except MetaError as e:
@@ -236,8 +249,16 @@ def create_template(data: TemplateCreate, ctx: TenantCtx = Depends(tenant_ctx), 
     t.category = res.get("category", data.category)
     t.components = comps
     db.add(t)
+    db.flush()
+    link = db.get(TemplateMedia, t.id)
+    if image:
+        link = link or TemplateMedia(template_id=t.id)
+        link.media_id = image.id
+        db.add(link)
+    elif link:
+        db.delete(link)
     db.commit()
-    return template_out(t)
+    return template_out(t, image.id if image else None)
 
 
 @router.delete("/templates/local-deleted")

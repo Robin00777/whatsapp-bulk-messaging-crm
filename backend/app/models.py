@@ -3,11 +3,14 @@ from datetime import datetime, timezone
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     TypeDecorator,
@@ -218,4 +221,166 @@ class AuditLog(Base):
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     action: Mapped[str] = mapped_column(String(100))
     detail: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=utcnow)
+
+
+class TenantFeatures(Base):
+    """Super-admin overrides of which modules a business can use. Missing key = default."""
+    __tablename__ = "tenant_features"
+
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True)
+    overrides: Mapped[dict] = mapped_column(JSON, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(TZDateTime(), default=utcnow)
+
+
+class BillingSettings(Base):
+    """Monthly WhatsApp budget + last spend read from Meta (used by the send worker)."""
+    __tablename__ = "billing_settings"
+
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True)
+    monthly_budget: Mapped[float | None] = mapped_column(Float)
+    stop_at_budget: Mapped[bool] = mapped_column(Boolean, default=True)
+    spend_month: Mapped[str] = mapped_column(String(7), default="")  # YYYY-MM
+    spend_amount: Mapped[float] = mapped_column(Float, default=0)
+    spend_checked_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+
+
+class ChatbotConfig(Base):
+    __tablename__ = "chatbot_configs"
+
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    instructions: Mapped[str] = mapped_column(Text, default="")
+    handoff_message: Mapped[str] = mapped_column(Text, default="")
+    openai_key_enc: Mapped[str] = mapped_column(Text, default="")
+    model: Mapped[str] = mapped_column(String(100), default="")
+    daily_limit: Mapped[int] = mapped_column(Integer, default=200)
+    pause_hours: Mapped[int] = mapped_column(Integer, default=4)
+
+
+class KnowledgeSource(Base):
+    __tablename__ = "knowledge_sources"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(10))  # website | text
+    title: Mapped[str] = mapped_column(String(200))
+    url: Mapped[str] = mapped_column(String(1000), default="")
+    content: Mapped[str] = mapped_column(Text, default="")  # kind=text only
+    pages: Mapped[int] = mapped_column(Integer, default=0)
+    chunks: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(TZDateTime(), default=utcnow)
+
+
+class KnowledgeChunk(Base):
+    __tablename__ = "knowledge_chunks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("knowledge_sources.id", ondelete="CASCADE"), index=True)
+    url: Mapped[str] = mapped_column(String(1000), default="")
+    content: Mapped[str] = mapped_column(Text)
+    embedding: Mapped[str] = mapped_column(Text)  # base64 of little-endian float32
+
+
+class BotLog(Base):
+    """One row per AI call (customer message or dashboard test)."""
+    __tablename__ = "bot_logs"
+    __table_args__ = (Index("ix_bot_logs_tenant_created", "tenant_id", "created_at"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    contact_id: Mapped[int | None] = mapped_column(ForeignKey("contacts.id", ondelete="CASCADE"), index=True)
+    outcome: Mapped[str] = mapped_column(String(20))  # answered | handoff | skipped | error | test
+    detail: Mapped[str] = mapped_column(String(500), default="")
+    tokens_in: Mapped[int] = mapped_column(Integer, default=0)
+    tokens_out: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=utcnow)
+
+
+class BotPause(Base):
+    """Bot stays silent for this contact until `until` (a human is handling the chat)."""
+    __tablename__ = "bot_pauses"
+
+    contact_id: Mapped[int] = mapped_column(ForeignKey("contacts.id", ondelete="CASCADE"), primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    until: Mapped[datetime] = mapped_column(TZDateTime())
+
+
+class MediaFile(Base):
+    """Image used in a template header. Kept here and uploaded to Meta when needed (Meta keeps uploads 30 days)."""
+    __tablename__ = "media_files"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    filename: Mapped[str] = mapped_column(String(255), default="")
+    mime: Mapped[str] = mapped_column(String(50))
+    data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    meta_media_id: Mapped[str] = mapped_column(String(100), default="")
+    meta_phone_id: Mapped[str] = mapped_column(String(64), default="")
+    meta_uploaded_at: Mapped[datetime | None] = mapped_column(TZDateTime())
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=utcnow)
+
+
+class TemplateMedia(Base):
+    """The image a template was created with: sent by default with every message."""
+    __tablename__ = "template_media"
+
+    template_id: Mapped[int] = mapped_column(ForeignKey("templates.id", ondelete="CASCADE"), primary_key=True)
+    media_id: Mapped[int] = mapped_column(ForeignKey("media_files.id", ondelete="CASCADE"))
+
+
+class Wallet(Base):
+    """Prepaid balance of a business whose WhatsApp charges the platform pays.
+
+    All *_m amounts are whole thousandths of a rupee (Rs 0.115 = 115), so sums are exact.
+    """
+    __tablename__ = "wallets"
+
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    balance_m: Mapped[int] = mapped_column(BigInteger, default=0)
+    marketing_m: Mapped[int] = mapped_column(Integer, default=0)
+    utility_m: Mapped[int] = mapped_column(Integer, default=0)
+    authentication_m: Mapped[int] = mapped_column(Integer, default=0)
+    service_m: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class WalletEntry(Base):
+    """Money added or removed by a person or an online payment. Message charges are in message_charges."""
+    __tablename__ = "wallet_entries"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(20))  # manual | online
+    amount_m: Mapped[int] = mapped_column(BigInteger)
+    note: Mapped[str] = mapped_column(String(300), default="")
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=utcnow)
+
+
+class WalletOrder(Base):
+    """A Razorpay order. Credited exactly once, when it changes from created to paid."""
+    __tablename__ = "wallet_orders"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    order_id: Mapped[str] = mapped_column(String(64), unique=True)
+    payment_id: Mapped[str] = mapped_column(String(64), default="")
+    amount_m: Mapped[int] = mapped_column(BigInteger)
+    status: Mapped[str] = mapped_column(String(10), default="created")  # created | paid
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=utcnow)
+
+
+class MessageCharge(Base):
+    """What one message cost the business. Deleted again when the message is refunded."""
+    __tablename__ = "message_charges"
+    __table_args__ = (Index("ix_message_charges_tenant_created", "tenant_id", "created_at"),)
+
+    # no foreign key: deleting a contact must not change what was spent
+    message_id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"))
+    category: Mapped[str] = mapped_column(String(32))
+    amount_m: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=utcnow)

@@ -1,4 +1,4 @@
-import { Clock, FileCheck, Plug, ShieldCheck, Upload } from "lucide-react";
+import { Clock, CreditCard, FileCheck, Plug, ShieldCheck, Sparkles, Upload } from "lucide-react";
 import Link from "next/link";
 import { Card, PageHeader } from "@/components/ui";
 import { Bubble } from "@/components/wa";
@@ -23,6 +23,14 @@ const sections = [
   {
     icon: <Clock />, title: "5. The 24-hour reply window",
     body: <>When a customer messages you, you can reply with normal text for 24 hours. After that, you can only send a template until they message again. The inbox shows whether the chat is open.</>,
+  },
+  {
+    icon: <CreditCard />, title: "6. Who pays for messages",
+    body: <>Meta charges your own card for WhatsApp messages. Add the card on Meta, then see your spend and set a monthly budget on Billing.</>,
+  },
+  {
+    icon: <Sparkles />, title: "7. The AI chatbot",
+    body: <>If it is in your plan, the bot answers customers from your website and notes. It hands the chat to your team when it doesn&apos;t know, and stays quiet after you reply. Use <b>Try it</b> on the AI Chatbot page before turning it on.</>,
   },
 ];
 

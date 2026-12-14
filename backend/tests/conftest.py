@@ -54,6 +54,9 @@ class FakeMeta:
         monkeypatch.setattr(meta.MetaClient, "phone_info", lambda self_: {
             "display_phone_number": "+91 99999 00000", "verified_name": "Test Biz",
             "quality_rating": "GREEN", "messaging_limit_tier": "TIER_1K"})
+        self.uploads = []
+        monkeypatch.setattr(meta.MetaClient, "upload_media",
+                            lambda self_, data, mime, name: (fake.uploads.append(mime), f"META{len(fake.uploads)}")[1])
         monkeypatch.setattr(meta.MetaClient, "subscribe_app", lambda self_: None)
 
 
